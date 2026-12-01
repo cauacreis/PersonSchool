@@ -1,0 +1,61 @@
+import { NextResponse } from "next/server";
+import { loadClassWorkspaceData } from "@/lib/analytics/load-class-data";
+import { generateSemesterRoadmapAI } from "@/lib/ai/generators";
+import { jsonError, requireTeacherApi } from "@/lib/api/http";
+import { replaceClassRoadmap } from "@/lib/roadmap/persistence";
+
+export const maxDuration = 60;
+
+export async function POST(
+  _request: Request,
+  context: { params: Promise<{ classId: string }> }
+) {
+  const auth = await requireTeacherApi();
+  if (!auth.ok) return auth.response;
+
+  const { classId } = await context.params;
+
+  try {
+    const workspace = await loadClassWorkspaceData(auth.supabase, classId);
+    if (!workspace) {
+      return jsonError("Turma não encontrada.", 404);
+    }
+
+    if (workspace.topics.length === 0) {
+      return jsonError(
+        "Adicione tópicos à turma antes de gerar o roadmap.",
+        400
+      );
+    }
+
+    const generated = await generateSemesterRoadmapAI({
+      subject: workspace.classRecord.subject,
+      educationLevel: workspace.classRecord.education_level,
+      totalLessons: workspace.classRecord.total_lessons,
+      lessonDurationMin: workspace.classRecord.lesson_duration_min,
+      topics: workspace.topics,
+      mastery: workspace.mastery,
+    });
+
+    const saved = await replaceClassRoadmap({
+      supabase: auth.supabase,
+      classId,
+      roadmap: generated,
+      topics: workspace.topics,
+    });
+
+    return NextResponse.json(
+      {
+        summaryRationale: generated.summaryRationale,
+        ...saved,
+      },
+      { status: 201 }
+    );
+  } catch (error) {
+    const message =
+      error instanceof Error
+        ? error.message
+        : "Não foi possível gerar o roadmap do semestre.";
+    return jsonError(message, 500);
+  }
+}

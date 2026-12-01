@@ -1,0 +1,239 @@
+import type {
+  AssessmentType,
+  LessonRecord,
+  MasteryReport,
+  TopicRecord,
+} from "@/types/domain";
+
+export const PEDAGOGICAL_SYSTEM_PROMPT = [
+  "Você é um especialista sênior em design instrucional e ciência da aprendizagem, escrevendo em português do Brasil claro, direto e prático para professores reais.",
+  "Aplique rigorosamente princípios baseados em evidência: Backward Design (UbD - Wiggins & McTighe), Nove Eventos de Gagné, Teoria da Carga Cognitiva, Prática de Recuperação (Retrieval Practice), Repetição Espaçada, Ensino para Maestria (Bloom) e Taxonomia de Bloom.",
+  "Evite linguagem vaga, clichês motivacionais ou jargões vazios. Produza instruções concretas, exemplos resolvidos reais, distratores plausíveis que revelem erros específicos dos alunos e rubricas objetivas.",
+  "Nunca invente códigos BNCC. Inclua códigos BNCC apenas quando solicitado explicitamente e quando tiver certeza do código real; caso contrário retorne null.",
+].join("\n");
+
+export function formatTopicsForPrompt(topics: TopicRecord[]): string {
+  return topics
+    .map(
+      (t, idx) =>
+        `[${idx}] (${t.category.toUpperCase()} | Bloom: ${t.target_bloom}${
+          t.bncc_code ? ` | BNCC: ${t.bncc_code}` : ""
+        }) ${t.title} — ${t.description}`
+    )
+    .join("\n");
+}
+
+export function formatMasteryForPrompt(report: MasteryReport): string {
+  const avg =
+    report.classAveragePct !== null ? `${report.classAveragePct}%` : "Sem dados";
+  const lines = [
+    `Resumo da turma: ${report.submittedCount} entregas avaliadas | Média geral: ${avg}`,
+    "",
+    "Domínio por tópico:",
+  ];
+
+  for (const t of report.topicMasteries) {
+    const avgLabel = t.averagePct !== null ? `${t.averagePct}%` : "não medido";
+    const misc =
+      t.topMisconceptions.length > 0
+        ? ` | Equívocos frequentes: ${t.topMisconceptions
+            .map((m) => `${m.text} (${m.count}x)`)
+            .join("; ")}`
+        : "";
+    lines.push(
+      `- [${t.category}] ${t.title}: média ${avgLabel} (críticos: ${t.criticalCount}, em desenvolvimento: ${t.developingCount}, consolidados: ${t.proficientCount}, ênfase recomendada: ${t.recommendedEmphasis})${misc}`
+    );
+  }
+
+  return lines.join("\n");
+}
+
+export function buildExtractTopicsPrompt(params: {
+  subject: string;
+  educationLevel?: string | null;
+  bnccEnabled: boolean;
+  totalLessons: number;
+  syllabusText: string;
+}): string {
+  return `Analise a ementa/tema abaixo e estruture os tópicos de ensino em sequência lógica de dependência.
+
+Disciplina: ${params.subject}
+Nível de ensino: ${params.educationLevel || "Livre / não especificado"}
+Usar códigos BNCC: ${params.bnccEnabled ? "Sim, incluir quando aplicável" : "Não, retornar null em bnccCode"}
+Quantidade prevista de aulas no período: ${params.totalLessons}
+
+Instruções:
+1. Identifique de 2 a 5 pré-requisitos essenciais ("prerequisite": conhecimentos anteriores sem os quais o aluno trava nesta disciplina).
+2. Estruture os conteúdos centrais ("core") que precisam ser dominados.
+3. Inclua de 1 a 3 conteúdos complementares ou de aprofundamento ("complementary").
+4. Retorne entre 5 e 18 tópicos no total, bem proporcionados à carga de ${params.totalLessons} aulas.
+
+Conteúdo/ementa informado pelo professor:
+"""
+${params.syllabusText}
+"""`;
+}
+
+export function buildDiagnosticPrompt(params: {
+  subject: string;
+  educationLevel?: string | null;
+  topics: TopicRecord[];
+  questionCount: number;
+}): string {
+  return `Crie uma AVALIAÇÃO DIAGNÓSTICA inicial online para mapear o nível real da turma antes do início das aulas.
+
+Disciplina: ${params.subject}
+Nível de ensino: ${params.educationLevel || "Livre / não especificado"}
+Total desejado de questões: ${params.questionCount}
+
+Lista indexada de tópicos (use exatamente os índices em topicIndex):
+${formatTopicsForPrompt(params.topics)}
+
+Regras de elaboração:
+1. Priorize fortemente os tópicos "prerequisite" e as bases iniciais dos tópicos "core", incluindo também checagens leves dos conceitos futuros para identificar quem já tem repertório prévio.
+2. Mescle questões objetivas ("multiple_choice", cerca de 65%-70%) e dissertativas curtas ("open_ended", cerca de 30%-35%).
+3. Em toda questão objetiva: forneça exatamente 4 alternativas plausíveis. Os distratores devem refletir erros reais de raciocínio (não opções absurdas) e descreva o erro em distractorRationale.
+4. Em toda questão dissertativa: peça justificativa curta ou resolução de passo intermediário, preencha expectedAnswer e uma rubrica objetiva (excellent, partial, insufficient) + commonMisconceptions.
+5. Nunca entregue dicas óbvias da resposta no enunciado.`;
+}
+
+export function buildGradingBatchPrompt(params: {
+  subject: string;
+  items: {
+    questionId: string;
+    prompt: string;
+    expectedAnswer: string | null;
+    rubric: unknown;
+    studentAnswer: string;
+  }[];
+}): string {
+  const serialized = params.items
+    .map(
+      (item, i) => `### Item ${i + 1} (questionId: ${item.questionId})
+Enunciado: ${item.prompt}
+Resposta esperada: ${item.expectedAnswer || "Não informada"}
+Rubrica: ${JSON.stringify(item.rubric || {})}
+Resposta escrita do aluno: """${item.studentAnswer || "(em branco)"}"""`
+    )
+    .join("\n\n");
+
+  return `Corrija com rigor e imparcialidade as respostas escritas abaixo na disciplina ${params.subject}.
+
+Regras:
+1. Retorne exatamente um resultado para cada questionId fornecido, mantendo o questionId idêntico.
+2. Resposta em branco ou sem relação com o pedido recebe scorePct = 0.
+3. Baseie a nota estritamente na rubrica e na resposta esperada (0 a 100).
+4. Em detectedMisconceptions, cite de forma curta os erros conceituais concretos presentes na resposta (ex: "Confundiu sinal na distributiva", "Trocou numerador por denominador"). Se acertou sem erros, retorne [].
+
+${serialized}`;
+}
+
+export function buildRoadmapPrompt(params: {
+  subject: string;
+  educationLevel?: string | null;
+  totalLessons: number;
+  lessonDurationMin: number;
+  topics: TopicRecord[];
+  mastery: MasteryReport;
+}): string {
+  return `Construa o ROADMAP COMPLETO DO SEMESTRE utilizando Backward Design (UbD) e Ensino para Maestria, calibrado pelos dados reais de diagnóstico da turma.
+
+Disciplina: ${params.subject}
+Nível: ${params.educationLevel || "Livre / não especificado"}
+Total exato de aulas a distribuir: ${params.totalLessons} (numeração sequencial de 1 a ${params.totalLessons})
+Duração padrão por aula: ${params.lessonDurationMin} minutos
+
+Tópicos indexados:
+${formatTopicsForPrompt(params.topics)}
+
+Dados reais de desempenho e dificuldades da turma:
+${formatMasteryForPrompt(params.mastery)}
+
+Regras obrigatórias:
+1. A soma das aulas em todas as unidades deve ser EXATAMENTE ${params.totalLessons}, numeradas continuamente de 1 até ${params.totalLessons}.
+2. Se algum tópico de pré-requisito ou base estiver com média < 60% ou muitos alunos críticos, aloque aulas explícitas de nivelamento ("lessonType": "leveling", "emphasis": "high") no início antes de avançar.
+3. Tópicos com média >= 82% podem receber aulas mais enxutas ("emphasis": "condensed") para liberar tempo onde a turma mais precisa.
+4. Insira revisões espaçadas ("lessonType": "review") e marcos avaliativos ("lessonType": "assessment") ao longo das unidades.
+5. Em diagnosticRationale de cada aula, cite explicitamente os percentuais/equívocos reais que justificam a ênfase escolhida (ou explique quando ainda não houver dados).`;
+}
+
+export function buildLessonPackagePrompt(params: {
+  subject: string;
+  educationLevel?: string | null;
+  lesson: LessonRecord;
+  unitTitle: string;
+  essentialQuestion: string;
+  topics: TopicRecord[];
+  mastery: MasteryReport;
+  previousLessonsSummary: string;
+  includeAssessment: boolean;
+}): string {
+  const focusTopics = params.topics.filter((t) =>
+    params.lesson.topic_ids.includes(t.id)
+  );
+
+  return `Elabore o PLANO DE AULA COMPLETO e estruturado em 5 blocos baseados em evidência (Gagné + Prática de Recuperação + Carga Cognitiva).
+
+Disciplina: ${params.subject}
+Nível: ${params.educationLevel || "Livre / não especificado"}
+Unidade UbD: ${params.unitTitle} (Pergunta essencial: ${params.essentialQuestion})
+Aula ${params.lesson.lesson_number}: ${params.lesson.title}
+Tipo: ${params.lesson.lesson_type} | Ênfase: ${params.lesson.emphasis} | Duração total: ${params.lesson.duration_min} minutos
+Justificativa diagnóstica da aula: ${params.lesson.diagnostic_rationale}
+
+Tópicos desta aula (use os índices da lista completa abaixo para questões, se gerar tarefa):
+${formatTopicsForPrompt(params.topics)}
+
+Foco principal desta aula:
+${focusTopics.map((t) => `- ${t.title}: ${t.description}`).join("\n") || "Geral da unidade"}
+
+Aulas anteriores recentes:
+${params.previousLessonsSummary || "Primeira aula do cronograma."}
+
+Dados reais de lacunas da turma:
+${formatMasteryForPrompt(params.mastery)}
+
+Instruções de tempo e profundidade:
+- A soma aproximada das durações (warmupRetrieval.durationMin + guidedInstruction.durationMin + activePractice.durationMin) deve respeitar ${params.lesson.duration_min} minutos.
+- Em guidedInstruction.chunks, enfrente diretamente os equívocos listados nos dados da turma com exemplos resolvidos passo a passo (workedExample) e notas prontas para o quadro (boardNotes).
+- Em activePractice, inclua exercícios graduados (base, intermediario, desafio) com gabarito comentado e um Exit Ticket objetivo de fim de aula.`;
+}
+
+export function buildTargetedAssessmentPrompt(params: {
+  subject: string;
+  educationLevel?: string | null;
+  assessmentType: AssessmentType;
+  titleHint?: string;
+  questionCount: number;
+  topics: TopicRecord[];
+  focusTopicIndexes: number[];
+  mastery: MasteryReport;
+  lessonContext?: string;
+}): string {
+  const typeLabel: Record<AssessmentType, string> = {
+    diagnostic: "AVALIAÇÃO DIAGNÓSTICA",
+    homework: "TAREFA / LISTA DE EXERCÍCIOS",
+    exam: "PROVA / AVALIAÇÃO SOMATIVA",
+    review: "REVISÃO ESPAÇADA",
+  };
+
+  return `Crie uma ${typeLabel[params.assessmentType]} pronta para aplicação online ou impressão, direcionada pelas lacunas reais atuais da turma.
+
+Disciplina: ${params.subject}
+Nível: ${params.educationLevel || "Livre / não especificado"}
+Título sugerido: ${params.titleHint || "Definir título claro e específico"}
+Quantidade de questões: ${params.questionCount}
+Índices de tópicos prioritários: ${params.focusTopicIndexes.join(", ") || "Todos"}
+${params.lessonContext ? `Contexto da aula/unidade: ${params.lessonContext}` : ""}
+
+Tópicos indexados:
+${formatTopicsForPrompt(params.topics)}
+
+Desempenho e equívocos reais da turma:
+${formatMasteryForPrompt(params.mastery)}
+
+Regras:
+1. Ataque exatamente os tópicos com menor domínio e os equívocos registrados, mesclando objetivas (4 alternativas + distratores explicados) e dissertativas (expectedAnswer + rubrica em 3 níveis).
+2. Para "review", inclua prática intercalada retomando conceitos mais antigos junto aos recentes.
+3. Para "exam", mantenha progressão de complexidade na Taxonomia de Bloom (compreensão -> aplicação -> análise).`;
+}

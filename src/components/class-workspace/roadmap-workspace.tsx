@@ -1,0 +1,1342 @@
+"use client";
+
+import { useRef, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import {
+  AlertCircle,
+  ArrowDown,
+  ArrowUp,
+  Check,
+  Download,
+  Layers,
+  Plus,
+  Printer,
+  Save,
+  Trash2,
+} from "lucide-react";
+import { SelectablePill } from "@/components/ui/mastery-margin";
+import {
+  downloadTextFile,
+  EMPHASIS_LABELS,
+  LESSON_STATUS_LABELS,
+  LESSON_TYPE_LABELS,
+  formatPct,
+} from "@/lib/utils";
+import type {
+  AssessmentRecord,
+  ClassRecord,
+  LessonEmphasis,
+  LessonPlanContent,
+  LessonRecord,
+  LessonType,
+  MasteryReport,
+  RoadmapUnitRecord,
+  TopicRecord,
+} from "@/types/domain";
+
+interface RoadmapWorkspaceProps {
+  classRecord: ClassRecord;
+  topics: TopicRecord[];
+  initialUnits: RoadmapUnitRecord[];
+  initialLessons: LessonRecord[];
+  assessments: AssessmentRecord[];
+  mastery: MasteryReport;
+}
+
+function emphasisToBand(emphasis: LessonEmphasis) {
+  if (emphasis === "high") return "critical";
+  if (emphasis === "condensed") return "proficient";
+  return "developing";
+}
+
+function buildLessonMarkdown(lesson: LessonRecord, unitTitle: string): string {
+  const lines = [
+    `# Aula ${lesson.lesson_number}: ${lesson.title}`,
+    `Unidade: ${unitTitle} | Duração: ${lesson.duration_min} min | ${EMPHASIS_LABELS[lesson.emphasis]}`,
+    "",
+    `> Justificativa diagnóstica: ${lesson.diagnostic_rationale}`,
+    "",
+  ];
+  const p = lesson.plan_content;
+  if (!p) return lines.join("\n");
+
+  lines.push("## Objetivos de Aprendizagem");
+  p.objectives.forEach((o) => lines.push(`- ${o}`));
+  lines.push("");
+
+  lines.push(`## 1. Aquecimento e Recuperação (${p.warmupRetrieval.durationMin} min)`);
+  lines.push(p.warmupRetrieval.activity);
+  lines.push(`Conexão prévia: ${p.warmupRetrieval.priorTopicConnection}`);
+  p.warmupRetrieval.questions.forEach((q, i) => lines.push(`${i + 1}. ${q}`));
+  lines.push("");
+
+  lines.push(`## 2. Exposição Guiada (${p.guidedInstruction.durationMin} min)`);
+  p.guidedInstruction.chunks.forEach((c) => {
+    lines.push(`### ${c.title}`);
+    lines.push(c.explanation);
+    lines.push(`- Lacuna endereçada: ${c.misconceptionAddressed}`);
+    lines.push(`- Exemplo resolvido: ${c.workedExample}`);
+    lines.push(`- Quadro: ${c.boardNotes}`);
+    lines.push("");
+  });
+
+  lines.push(`## 3. Prática Ativa (${p.activePractice.durationMin} min)`);
+  p.activePractice.activities.forEach((a, i) => {
+    lines.push(`${i + 1}. [${a.difficulty}] ${a.prompt}`);
+    lines.push(`   Gabarito: ${a.expectedSolution}`);
+  });
+  lines.push(`- Exit Ticket: ${p.activePractice.exitTicket.question}`);
+  lines.push(`- Critério de domínio: ${p.activePractice.exitTicket.masteryCriteria}`);
+  lines.push("");
+
+  lines.push("## 4. Tarefa, Diferenciação e Revisão Espaçada");
+  lines.push(`- Tarefa: ${p.homeworkAndSpacing.homeworkSummary}`);
+  lines.push(`- Apoio: ${p.homeworkAndSpacing.differentiationSupport}`);
+  lines.push(`- Desafio: ${p.homeworkAndSpacing.differentiationChallenge}`);
+  lines.push(`- Revisão espaçada: ${p.homeworkAndSpacing.spacedReviewHook}`);
+
+  if (lesson.teacher_notes) {
+    lines.push("", "## Notas do professor", lesson.teacher_notes);
+  }
+  return lines.join("\n");
+}
+
+export function RoadmapWorkspace({
+  classRecord,
+  topics,
+  initialUnits,
+  initialLessons,
+  assessments: initialAssessments,
+  mastery,
+}: RoadmapWorkspaceProps) {
+  const router = useRouter();
+  const [units, setUnits] = useState(initialUnits);
+  const [lessons, setLessons] = useState(initialLessons);
+  const [assessments, setAssessments] = useState(initialAssessments);
+  const [selectedLessonId, setSelectedLessonId] = useState<string | null>(
+    initialLessons[0]?.id ?? null
+  );
+
+  const [busyMsg, setBusyMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
+  const [includeAssessmentOnGen, setIncludeAssessmentOnGen] = useState(true);
+
+  const [roadmapRefineInput, setRoadmapRefineInput] = useState("");
+  const [lessonRefineInput, setLessonRefineInput] = useState("");
+
+  // Batch sequential generation state
+  const [batchProgress, setBatchProgress] = useState<{
+    current: number;
+    total: number;
+    label: string;
+  } | null>(null);
+  const cancelBatchRef = useRef(false);
+
+  const topicMap = new Map(topics.map((t) => [t.id, t]));
+  const topicMasteryMap = new Map(
+    mastery.topicMasteries.map((tm) => [tm.topicId, tm])
+  );
+
+  const selectedLesson = lessons.find((l) => l.id === selectedLessonId) || null;
+  const selectedUnit = selectedLesson
+    ? units.find((u) => u.id === selectedLesson.unit_id) || null
+    : null;
+  const linkedAssessments = selectedLesson
+    ? assessments.filter((a) => a.lesson_id === selectedLesson.id)
+    : [];
+
+  async function handleGenerateRoadmap() {
+    setErrorMsg(null);
+    setNoticeMsg(null);
+    setBusyMsg(
+      "Construindo o roadmap do semestre com base nas dificuldades da turma..."
+    );
+    try {
+      const res = await fetch(
+        `/api/classes/${classRecord.id}/roadmap/generate`,
+        { method: "POST" }
+      );
+      const body = await res.json();
+      if (!res.ok) {
+        setErrorMsg(body.error || "Não foi possível gerar o roadmap.");
+        return;
+      }
+      setUnits(body.units || []);
+      setLessons(body.lessons || []);
+      setSelectedLessonId(body.lessons?.[0]?.id ?? null);
+      setNoticeMsg(body.summaryRationale || "Roadmap do semestre gerado.");
+      router.refresh();
+    } catch {
+      setErrorMsg("Erro de rede ao gerar o roadmap.");
+    } finally {
+      setBusyMsg(null);
+    }
+  }
+
+  async function handleSaveStructure(
+    nextUnits: RoadmapUnitRecord[],
+    nextLessons: LessonRecord[]
+  ) {
+    setBusyMsg("Salvando estrutura do roadmap...");
+    setErrorMsg(null);
+    try {
+      const payload = {
+        units: nextUnits.map((u) => ({
+          id: u.id,
+          title: u.title,
+          essentialQuestion: u.essential_question,
+          enduringUnderstanding: u.enduring_understanding,
+          lessons: nextLessons
+            .filter((l) => l.unit_id === u.id)
+            .map((l) => ({
+              id: l.id,
+              title: l.title,
+              lessonType: l.lesson_type,
+              emphasis: l.emphasis,
+              durationMin: l.duration_min,
+              diagnosticRationale: l.diagnostic_rationale,
+              topicIds: l.topic_ids,
+            })),
+        })),
+      };
+
+      const res = await fetch(`/api/classes/${classRecord.id}/roadmap`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const body = await res.json();
+      if (!res.ok) {
+        setErrorMsg(body.error || "Erro ao salvar alterações do roadmap.");
+        return;
+      }
+      setUnits(body.units || []);
+      setLessons(body.lessons || []);
+      setNoticeMsg("Estrutura do roadmap salva.");
+      router.refresh();
+    } finally {
+      setBusyMsg(null);
+    }
+  }
+
+  function moveLessonWithinUnit(lessonId: string, direction: -1 | 1) {
+    const targetLesson = lessons.find((l) => l.id === lessonId);
+    if (!targetLesson) return;
+    const unitLessons = lessons.filter((l) => l.unit_id === targetLesson.unit_id);
+    const idx = unitLessons.findIndex((l) => l.id === lessonId);
+    const nextIdx = idx + direction;
+    if (nextIdx < 0 || nextIdx >= unitLessons.length) return;
+
+    const reorderedUnit = [...unitLessons];
+    const [moved] = reorderedUnit.splice(idx, 1);
+    reorderedUnit.splice(nextIdx, 0, moved);
+
+    const others = lessons.filter((l) => l.unit_id !== targetLesson.unit_id);
+    const combined = [...others, ...reorderedUnit];
+    const sortedByUnit = units.flatMap((u) =>
+      combined.filter((l) => l.unit_id === u.id)
+    );
+    const renumbered = sortedByUnit.map((l, i) => ({
+      ...l,
+      lesson_number: i + 1,
+    }));
+    setLessons(renumbered);
+    void handleSaveStructure(units, renumbered);
+  }
+
+  function handleAddLessonToUnit(unitId: string) {
+    const newLesson: LessonRecord = {
+      id: crypto.randomUUID(),
+      class_id: classRecord.id,
+      unit_id: unitId,
+      lesson_number: lessons.length + 1,
+      title: "Nova aula adicionada",
+      lesson_type: "core",
+      emphasis: "normal",
+      duration_min: classRecord.lesson_duration_min,
+      diagnostic_rationale: "Inserida manualmente pelo professor.",
+      topic_ids: topics[0] ? [topics[0].id] : [],
+      status: "planned",
+      plan_content: null,
+      teacher_notes: "",
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    };
+    const nextLessons = [...lessons, newLesson];
+    setLessons(nextLessons);
+    void handleSaveStructure(units, nextLessons);
+  }
+
+  function handleDeleteLesson(lessonId: string) {
+    const nextLessons = lessons.filter((l) => l.id !== lessonId);
+    setLessons(nextLessons);
+    if (selectedLessonId === lessonId) {
+      setSelectedLessonId(nextLessons[0]?.id ?? null);
+    }
+    void handleSaveStructure(units, nextLessons);
+  }
+
+  async function handleGenerateSingleLesson(lessonId: string) {
+    setErrorMsg(null);
+    setNoticeMsg(null);
+    setBusyMsg("Elaborando plano de aula estruturado...");
+    try {
+      const res = await fetch(`/api/lessons/${lessonId}/generate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          includeAssessment: includeAssessmentOnGen,
+          publishAssessment: false,
+        }),
+      });
+      const body = await res.json();
+      if (!res.ok) {
+        setErrorMsg(body.error || "Não foi possível gerar esta aula.");
+        return;
+      }
+
+      setLessons((prev) =>
+        prev.map((l) => (l.id === lessonId ? body.lesson : l))
+      );
+      if (body.createdAssessment?.assessment) {
+        setAssessments((prev) => [...prev, body.createdAssessment.assessment]);
+      }
+      setNoticeMsg(
+        includeAssessmentOnGen
+          ? "Plano de aula e lista de tarefa gerados."
+          : "Plano de aula gerado."
+      );
+      router.refresh();
+    } catch {
+      setErrorMsg("Erro de rede ao gerar plano de aula.");
+    } finally {
+      setBusyMsg(null);
+    }
+  }
+
+  async function handleBatchGenerate(targetUnitId?: string) {
+    const pending = lessons.filter(
+      (l) =>
+        l.status === "planned" &&
+        (!targetUnitId || l.unit_id === targetUnitId)
+    );
+    if (pending.length === 0) {
+      setNoticeMsg("Todas as aulas selecionadas já possuem plano detalhado.");
+      return;
+    }
+
+    cancelBatchRef.current = false;
+    setErrorMsg(null);
+    setNoticeMsg(null);
+
+    let completed = 0;
+    for (let i = 0; i < pending.length; i++) {
+      if (cancelBatchRef.current) break;
+      const item = pending[i];
+      setBatchProgress({
+        current: i + 1,
+        total: pending.length,
+        label: `Aula ${item.lesson_number}: ${item.title}`,
+      });
+
+      const res = await fetch(`/api/lessons/${item.id}/generate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          includeAssessment: includeAssessmentOnGen,
+          publishAssessment: false,
+        }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        setErrorMsg(
+          err.error || `Falha na aula ${item.lesson_number}. Geração interrompida.`
+        );
+        break;
+      }
+      const body = await res.json();
+      setLessons((prev) =>
+        prev.map((l) => (l.id === item.id ? body.lesson : l))
+      );
+      if (body.createdAssessment?.assessment) {
+        setAssessments((prev) => [...prev, body.createdAssessment.assessment]);
+      }
+      completed += 1;
+    }
+
+    setBatchProgress(null);
+    if (completed > 0) {
+      setNoticeMsg(
+        `${completed} ${completed === 1 ? "aula detalhada" : "aulas detalhadas"} e salvas.`
+      );
+      router.refresh();
+    }
+  }
+
+  async function handleSaveActiveLesson(patch?: Partial<LessonRecord>) {
+    if (!selectedLesson) return;
+    const merged = { ...selectedLesson, ...patch };
+    setLessons((prev) =>
+      prev.map((l) => (l.id === selectedLesson.id ? merged : l))
+    );
+
+    setBusyMsg("Salvando alterações da aula...");
+    setErrorMsg(null);
+    try {
+      const res = await fetch(`/api/lessons/${selectedLesson.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: merged.title,
+          lessonType: merged.lesson_type,
+          emphasis: merged.emphasis,
+          durationMin: merged.duration_min,
+          diagnosticRationale: merged.diagnostic_rationale,
+          status: merged.status,
+          teacherNotes: merged.teacher_notes,
+          planContent: merged.plan_content,
+        }),
+      });
+      const body = await res.json();
+      if (!res.ok) {
+        setErrorMsg(body.error || "Não foi possível salvar a aula.");
+        return;
+      }
+      setLessons((prev) =>
+        prev.map((l) => (l.id === selectedLesson.id ? body.lesson : l))
+      );
+      setNoticeMsg("Aula atualizada.");
+      router.refresh();
+    } finally {
+      setBusyMsg(null);
+    }
+  }
+
+  function updateActivePlan(updater: (plan: LessonPlanContent) => LessonPlanContent) {
+    if (!selectedLesson?.plan_content) return;
+    const nextPlan = updater(selectedLesson.plan_content);
+    setLessons((prev) =>
+      prev.map((l) =>
+        l.id === selectedLesson.id ? { ...l, plan_content: nextPlan } : l
+      )
+    );
+  }
+
+  async function handleRefineRoadmap(e: React.FormEvent) {
+    e.preventDefault();
+    if (roadmapRefineInput.trim().length < 4) return;
+    setBusyMsg("Recalibrando roadmap conforme sua instrução...");
+    setErrorMsg(null);
+    try {
+      const res = await fetch("/api/ai/refine", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          classId: classRecord.id,
+          targetType: "roadmap",
+          instruction: roadmapRefineInput.trim(),
+        }),
+      });
+      const body = await res.json();
+      if (!res.ok) {
+        setErrorMsg(body.error || "Não foi possível ajustar o roadmap.");
+        return;
+      }
+      setUnits(body.units || []);
+      setLessons(body.lessons || []);
+      setSelectedLessonId(body.lessons?.[0]?.id ?? null);
+      setRoadmapRefineInput("");
+      setNoticeMsg(body.summaryOfChanges || "Roadmap atualizado.");
+      router.refresh();
+    } finally {
+      setBusyMsg(null);
+    }
+  }
+
+  async function handleRefineLesson(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedLesson || lessonRefineInput.trim().length < 4) return;
+    setBusyMsg("Ajustando esta aula via IA...");
+    setErrorMsg(null);
+    try {
+      const res = await fetch("/api/ai/refine", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          classId: classRecord.id,
+          targetType: "lesson",
+          targetId: selectedLesson.id,
+          instruction: lessonRefineInput.trim(),
+        }),
+      });
+      const body = await res.json();
+      if (!res.ok) {
+        setErrorMsg(body.error || "Não foi possível ajustar a aula.");
+        return;
+      }
+      setLessons((prev) =>
+        prev.map((l) => (l.id === selectedLesson.id ? body.lesson : l))
+      );
+      setLessonRefineInput("");
+      setNoticeMsg(body.summaryOfChanges || "Aula refinada.");
+      router.refresh();
+    } finally {
+      setBusyMsg(null);
+    }
+  }
+
+  if (units.length === 0) {
+    return (
+      <div className="rounded-2xl border border-[var(--hairline)] bg-[var(--bg-card)] p-8">
+        <Layers className="h-6 w-6 text-[var(--accent)]" strokeWidth={1.5} />
+        <h2 className="mt-3 font-editorial text-2xl font-normal text-[var(--ink-primary)]">
+          Gerar roadmap do semestre
+        </h2>
+        <p className="mt-2 max-w-2xl text-sm text-[var(--ink-secondary)]">
+          {mastery.submittedCount > 0
+            ? `Temos ${mastery.submittedCount} entregas avaliadas e média geral de ${formatPct(
+                mastery.classAveragePct
+              )}. A Etapa 1 organiza as ${classRecord.total_lessons} aulas reforçando os pré-requisitos críticos e espaçando revisões.`
+            : `Ainda não há diagnósticos respondidos. Você já pode gerar o roadmap inicial das ${classRecord.total_lessons} aulas pela ementa e recalibrar depois que os alunos responderem.`}
+        </p>
+
+        {errorMsg ? (
+          <div className="mt-4 rounded-lg bg-[var(--mastery-critical-soft)] px-4 py-3 text-sm text-[var(--mastery-critical)]">
+            {errorMsg}
+          </div>
+        ) : null}
+
+        <button
+          type="button"
+          disabled={Boolean(busyMsg)}
+          onClick={handleGenerateRoadmap}
+          className="mt-6 inline-flex h-11 items-center gap-2 rounded-lg bg-[var(--accent)] px-5 text-sm font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-60"
+        >
+          {busyMsg ? busyMsg : "Gerar roadmap do semestre"}
+        </button>
+      </div>
+    );
+  }
+
+  const pendingLessonsCount = lessons.filter((l) => l.status === "planned").length;
+
+  return (
+    <div className="space-y-6">
+      {/* Top Action Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[var(--hairline)] bg-[var(--bg-card)] p-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            disabled={Boolean(busyMsg) || Boolean(batchProgress)}
+            onClick={handleGenerateRoadmap}
+            className="inline-flex h-9 items-center rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-3.5 text-sm font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-raised)] disabled:opacity-50"
+          >
+            Recalibrar roadmap
+          </button>
+
+          {pendingLessonsCount > 0 ? (
+            <button
+              type="button"
+              disabled={Boolean(busyMsg) || Boolean(batchProgress)}
+              onClick={() => handleBatchGenerate()}
+              className="inline-flex h-9 items-center rounded-lg bg-[var(--accent)] px-4 text-sm font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50"
+            >
+              Detalhar pendentes em lote ({pendingLessonsCount})
+            </button>
+          ) : null}
+
+          <SelectablePill
+            selected={includeAssessmentOnGen}
+            label="Gerar tarefa junto com cada aula"
+            onClick={() => setIncludeAssessmentOnGen((v) => !v)}
+          />
+        </div>
+
+        <Link
+          href={`/print/roadmap/${classRecord.id}`}
+          target="_blank"
+          className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-3 text-sm font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-raised)]"
+        >
+          <Printer className="h-4 w-4" strokeWidth={1.5} />
+          <span>Imprimir roadmap</span>
+        </Link>
+      </div>
+
+      {/* Batch Progress */}
+      {batchProgress ? (
+        <div className="rounded-xl border border-[var(--accent)] bg-[var(--bg-card)] p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-sm font-medium text-[var(--ink-primary)]">
+                Gerando pacote de aulas ({batchProgress.current}/
+                {batchProgress.total})
+              </p>
+              <p className="text-xs text-[var(--ink-secondary)]">
+                {batchProgress.label}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                cancelBatchRef.current = true;
+              }}
+              className="rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ink-primary)]"
+            >
+              Pausar após esta aula
+            </button>
+          </div>
+          <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-[var(--bg-raised)]">
+            <div
+              className="h-full bg-[var(--accent)] transition-[width] duration-300"
+              style={{
+                width: `${(batchProgress.current / batchProgress.total) * 100}%`,
+              }}
+            />
+          </div>
+        </div>
+      ) : null}
+
+      {errorMsg ? (
+        <div
+          role="alert"
+          className="flex items-center gap-2 rounded-xl border border-[#E9BEBA] bg-[var(--mastery-critical-soft)] px-4 py-3 text-sm text-[var(--mastery-critical)]"
+        >
+          <AlertCircle className="h-4 w-4 shrink-0" strokeWidth={1.5} />
+          <span>{errorMsg}</span>
+        </div>
+      ) : null}
+
+      {busyMsg || noticeMsg ? (
+        <div
+          role="status"
+          className="rounded-xl border border-[var(--hairline-strong)] bg-[var(--bg-card)] px-4 py-3 text-sm text-[var(--ink-primary)]"
+        >
+          {busyMsg || noticeMsg}
+        </div>
+      ) : null}
+
+      {/* Global Roadmap AI Refinement */}
+      <form
+        onSubmit={handleRefineRoadmap}
+        className="flex flex-col gap-3 rounded-xl border border-[var(--hairline)] bg-[var(--bg-card)] p-4 sm:flex-row sm:items-center"
+      >
+        <input
+          type="text"
+          value={roadmapRefineInput}
+          onChange={(e) => setRoadmapRefineInput(e.target.value)}
+          placeholder="Pedir mudança no roadmap completo (ex: adicione mais uma aula prática antes da primeira prova)"
+          className="ps-input flex-1"
+        />
+        <button
+          type="submit"
+          disabled={Boolean(busyMsg) || roadmapRefineInput.trim().length < 4}
+          className="inline-flex h-10 shrink-0 items-center justify-center rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-4 text-sm font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-raised)] disabled:opacity-50"
+        >
+          Ajustar roadmap via IA
+        </button>
+      </form>
+
+      {/* Split-Screen Workspace */}
+      <div className="grid gap-6 lg:grid-cols-12 lg:items-start">
+        {/* Left Timeline */}
+        <div className="space-y-5 lg:col-span-5">
+          {units.map((unit, uIdx) => {
+            const unitLessons = lessons.filter((l) => l.unit_id === unit.id);
+            const unitPending = unitLessons.filter(
+              (l) => l.status === "planned"
+            ).length;
+
+            return (
+              <div
+                key={unit.id}
+                className="rounded-2xl border border-[var(--hairline)] bg-[var(--bg-card)] p-4"
+              >
+                <div className="border-b border-[var(--hairline)] pb-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <p className="font-mono-num text-xs text-[var(--ink-muted)]">
+                        Unidade {uIdx + 1} · {unitLessons.length} aulas
+                      </p>
+                      <h3 className="mt-0.5 text-base font-medium text-[var(--ink-primary)]">
+                        {unit.title}
+                      </h3>
+                    </div>
+                    {unitPending > 0 ? (
+                      <button
+                        type="button"
+                        disabled={Boolean(busyMsg) || Boolean(batchProgress)}
+                        onClick={() => handleBatchGenerate(unit.id)}
+                        className="shrink-0 rounded-md border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs font-medium text-[var(--accent)] hover:bg-[var(--accent-soft)]"
+                      >
+                        Detalhar unidade ({unitPending})
+                      </button>
+                    ) : null}
+                  </div>
+                  {unit.essential_question ? (
+                    <p className="mt-1.5 text-xs text-[var(--ink-secondary)]">
+                      {unit.essential_question}
+                    </p>
+                  ) : null}
+                </div>
+
+                <div className="mt-3 space-y-2">
+                  {unitLessons.map((lesson) => {
+                    const isSelected = lesson.id === selectedLessonId;
+                    return (
+                      <div
+                        key={lesson.id}
+                        data-band={emphasisToBand(lesson.emphasis)}
+                        className={`mastery-margin rounded-xl border p-3 transition-colors ${
+                          isSelected
+                            ? "border-[var(--accent)] bg-[var(--bg-surface)]"
+                            : "border-[var(--hairline)] bg-[var(--bg-card)] hover:bg-[var(--bg-surface)]"
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedLessonId(lesson.id)}
+                            className="flex-1 text-left"
+                          >
+                            <div className="flex flex-wrap items-center gap-2 font-mono-num text-[11px] text-[var(--ink-muted)]">
+                              <span>Aula {lesson.lesson_number}</span>
+                              <span>· {lesson.duration_min} min</span>
+                              <span>
+                                · {LESSON_TYPE_LABELS[lesson.lesson_type]}
+                              </span>
+                            </div>
+                            <p className="mt-1 text-sm font-medium text-[var(--ink-primary)]">
+                              {lesson.title}
+                            </p>
+                          </button>
+
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              aria-label="Mover aula para cima"
+                              onClick={() => moveLessonWithinUnit(lesson.id, -1)}
+                              className="inline-flex h-6 w-6 items-center justify-center rounded text-[var(--ink-muted)] hover:bg-[var(--bg-raised)] hover:text-[var(--ink-primary)]"
+                            >
+                              <ArrowUp className="h-3.5 w-3.5" strokeWidth={1.5} />
+                            </button>
+                            <button
+                              type="button"
+                              aria-label="Mover aula para baixo"
+                              onClick={() => moveLessonWithinUnit(lesson.id, 1)}
+                              className="inline-flex h-6 w-6 items-center justify-center rounded text-[var(--ink-muted)] hover:bg-[var(--bg-raised)] hover:text-[var(--ink-primary)]"
+                            >
+                              <ArrowDown className="h-3.5 w-3.5" strokeWidth={1.5} />
+                            </button>
+                            <button
+                              type="button"
+                              aria-label="Excluir aula"
+                              onClick={() => handleDeleteLesson(lesson.id)}
+                              className="inline-flex h-6 w-6 items-center justify-center rounded text-[var(--ink-muted)] hover:text-[var(--mastery-critical)]"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" strokeWidth={1.5} />
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                          <span className="text-[var(--ink-secondary)]">
+                            {EMPHASIS_LABELS[lesson.emphasis]}
+                          </span>
+                          <span
+                            className={`rounded px-1.5 py-0.5 font-medium ${
+                              lesson.status === "taught"
+                                ? "bg-[var(--mastery-proficient-soft)] text-[var(--mastery-proficient)]"
+                                : lesson.status === "detailed"
+                                  ? "bg-[var(--accent-soft)] text-[var(--accent)]"
+                                  : "bg-[var(--bg-raised)] text-[var(--ink-muted)]"
+                            }`}
+                          >
+                            {LESSON_STATUS_LABELS[lesson.status]}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => handleAddLessonToUnit(unit.id)}
+                  className="mt-3 inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-[var(--hairline-strong)] text-xs text-[var(--ink-secondary)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)]"
+                >
+                  <Plus className="h-3.5 w-3.5" strokeWidth={1.5} />
+                  <span>Adicionar aula nesta unidade</span>
+                </button>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Right Lesson Canvas */}
+        <div className="lg:col-span-7">
+          {selectedLesson ? (
+            <div className="rounded-2xl border border-[var(--hairline)] bg-[var(--bg-card)] p-6">
+              <div className="space-y-3 border-b border-[var(--hairline)] pb-4">
+                <div>
+                  <p className="font-mono-num text-xs text-[var(--ink-muted)]">
+                    Aula {selectedLesson.lesson_number} ·{" "}
+                    {selectedUnit?.title || "Unidade"}
+                  </p>
+                  <input
+                    type="text"
+                    value={selectedLesson.title}
+                    onChange={(e) =>
+                      setLessons((prev) =>
+                        prev.map((l) =>
+                          l.id === selectedLesson.id
+                            ? { ...l, title: e.target.value }
+                            : l
+                        )
+                      )
+                    }
+                    className="mt-1 w-full bg-transparent font-editorial text-2xl font-normal text-[var(--ink-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--accent)]"
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <SelectablePill
+                    selected={selectedLesson.status === "taught"}
+                    label={
+                      selectedLesson.status === "taught"
+                        ? "Aula ministrada"
+                        : "Marcar como ministrada"
+                    }
+                    onClick={() =>
+                      handleSaveActiveLesson({
+                        status:
+                          selectedLesson.status === "taught"
+                            ? selectedLesson.plan_content
+                              ? "detailed"
+                              : "planned"
+                            : "taught",
+                      })
+                    }
+                  />
+                  {selectedLesson.plan_content ? (
+                    <>
+                      <Link
+                        href={`/print/lesson/${selectedLesson.id}`}
+                        target="_blank"
+                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-raised)]"
+                      >
+                        <Printer className="h-3.5 w-3.5" strokeWidth={1.5} />
+                        <span>PDF</span>
+                      </Link>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          downloadTextFile(
+                            `aula-${selectedLesson.lesson_number}.md`,
+                            buildLessonMarkdown(
+                              selectedLesson,
+                              selectedUnit?.title || ""
+                            )
+                          )
+                        }
+                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-raised)]"
+                      >
+                        <Download className="h-3.5 w-3.5" strokeWidth={1.5} />
+                        <span>.md</span>
+                      </button>
+                    </>
+                  ) : null}
+                </div>
+              </div>
+
+              {/* Metadata & Diagnostic Link */}
+              <div className="mt-4 grid gap-3 sm:grid-cols-3">
+                <div>
+                  <label className="block text-xs text-[var(--ink-muted)]">
+                    Tipo da aula
+                  </label>
+                  <select
+                    value={selectedLesson.lesson_type}
+                    onChange={(e) =>
+                      setLessons((prev) =>
+                        prev.map((l) =>
+                          l.id === selectedLesson.id
+                            ? {
+                                ...l,
+                                lesson_type: e.target.value as LessonType,
+                              }
+                            : l
+                        )
+                      )
+                    }
+                    className="ps-input mt-1 py-1.5 text-sm"
+                  >
+                    {(Object.keys(LESSON_TYPE_LABELS) as LessonType[]).map(
+                      (lt) => (
+                        <option key={lt} value={lt}>
+                          {LESSON_TYPE_LABELS[lt]}
+                        </option>
+                      )
+                    )}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs text-[var(--ink-muted)]">
+                    Ênfase
+                  </label>
+                  <select
+                    value={selectedLesson.emphasis}
+                    onChange={(e) =>
+                      setLessons((prev) =>
+                        prev.map((l) =>
+                          l.id === selectedLesson.id
+                            ? {
+                                ...l,
+                                emphasis: e.target.value as LessonEmphasis,
+                              }
+                            : l
+                        )
+                      )
+                    }
+                    className="ps-input mt-1 py-1.5 text-sm"
+                  >
+                    {(Object.keys(EMPHASIS_LABELS) as LessonEmphasis[]).map(
+                      (em) => (
+                        <option key={em} value={em}>
+                          {EMPHASIS_LABELS[em]}
+                        </option>
+                      )
+                    )}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs text-[var(--ink-muted)]">
+                    Duração (min)
+                  </label>
+                  <input
+                    type="number"
+                    min={15}
+                    max={240}
+                    value={selectedLesson.duration_min}
+                    onChange={(e) =>
+                      setLessons((prev) =>
+                        prev.map((l) =>
+                          l.id === selectedLesson.id
+                            ? {
+                                ...l,
+                                duration_min: Number(e.target.value) || 50,
+                              }
+                            : l
+                        )
+                      )
+                    }
+                    className="ps-input mt-1 py-1.5 font-mono-num text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="mt-4 rounded-xl border border-[var(--hairline)] bg-[var(--bg-page)] p-3.5">
+                <p className="text-xs font-medium text-[var(--ink-muted)]">
+                  Por que esta aula está neste formato (dados do diagnóstico)
+                </p>
+                <p className="mt-1 text-sm text-[var(--ink-primary)]">
+                  {selectedLesson.diagnostic_rationale}
+                </p>
+                {selectedLesson.topic_ids.length > 0 ? (
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {selectedLesson.topic_ids.map((tid) => {
+                      const topic = topicMap.get(tid);
+                      const tm = topicMasteryMap.get(tid);
+                      if (!topic) return null;
+                      return (
+                        <span
+                          key={tid}
+                          className="rounded-md border border-[var(--hairline)] bg-[var(--bg-surface)] px-2 py-0.5 text-xs text-[var(--ink-secondary)]"
+                        >
+                          {topic.title}{" "}
+                          {tm?.averagePct !== null && tm?.averagePct !== undefined
+                            ? `(${formatPct(tm.averagePct)})`
+                            : ""}
+                        </span>
+                      );
+                    })}
+                  </div>
+                ) : null}
+              </div>
+
+              {/* Generate or Edit 5-block Lesson Plan */}
+              {!selectedLesson.plan_content ? (
+                <div className="mt-6 rounded-xl border border-dashed border-[var(--hairline-strong)] bg-[var(--bg-surface)] p-6 text-center">
+                  <p className="text-sm text-[var(--ink-secondary)]">
+                    Esta aula ainda está apenas no roadmap macro. Gere o roteiro completo em 5 blocos (objetivos, aquecimento, exposição guiada nos erros da turma, prática ativa, exit ticket e tarefa).
+                  </p>
+                  <button
+                    type="button"
+                    disabled={Boolean(busyMsg) || Boolean(batchProgress)}
+                    onClick={() => handleGenerateSingleLesson(selectedLesson.id)}
+                    className="mt-4 inline-flex h-10 items-center gap-2 rounded-lg bg-[var(--accent)] px-4 text-sm font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-60"
+                  >
+                    <Check className="h-4 w-4" strokeWidth={1.5} />
+                    <span>Gerar pacote completo desta aula</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="mt-6 space-y-6">
+                  {/* Lesson AI Refinement */}
+                  <form
+                    onSubmit={handleRefineLesson}
+                    className="flex flex-col gap-2 rounded-xl border border-[var(--hairline)] bg-[var(--bg-page)] p-3 sm:flex-row"
+                  >
+                    <input
+                      type="text"
+                      value={lessonRefineInput}
+                      onChange={(e) => setLessonRefineInput(e.target.value)}
+                      placeholder="Ajustar esta aula via IA (ex: troque o exemplo por um caso de loja, reduza para 40 min)"
+                      className="ps-input flex-1 text-sm"
+                    />
+                    <button
+                      type="submit"
+                      disabled={
+                        Boolean(busyMsg) || lessonRefineInput.trim().length < 4
+                      }
+                      className="inline-flex h-10 shrink-0 items-center justify-center rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-3.5 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-raised)] disabled:opacity-50"
+                    >
+                      Refinar aula
+                    </button>
+                  </form>
+
+                  {/* Block 1: Objectives */}
+                  <div className="rounded-xl border border-[var(--hairline)] bg-[var(--bg-surface)] p-4">
+                    <h4 className="text-sm font-medium text-[var(--ink-primary)]">
+                      Objetivos da aula
+                    </h4>
+                    <textarea
+                      rows={3}
+                      value={selectedLesson.plan_content.objectives.join("\n")}
+                      onChange={(e) =>
+                        updateActivePlan((p) => ({
+                          ...p,
+                          objectives: e.target.value
+                            .split("\n")
+                            .map((s) => s.trim())
+                            .filter(Boolean),
+                        }))
+                      }
+                      className="ps-input mt-2 text-sm"
+                    />
+                  </div>
+
+                  {/* Block 2: Warmup */}
+                  <div className="rounded-xl border border-[var(--hairline)] bg-[var(--bg-surface)] p-4 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <h4 className="text-sm font-medium text-[var(--ink-primary)]">
+                        1. Aquecimento e prática de recuperação
+                      </h4>
+                      <span className="font-mono-num text-xs text-[var(--ink-muted)]">
+                        {selectedLesson.plan_content.warmupRetrieval.durationMin}{" "}
+                        min
+                      </span>
+                    </div>
+                    <textarea
+                      rows={2}
+                      value={selectedLesson.plan_content.warmupRetrieval.activity}
+                      onChange={(e) =>
+                        updateActivePlan((p) => ({
+                          ...p,
+                          warmupRetrieval: {
+                            ...p.warmupRetrieval,
+                            activity: e.target.value,
+                          },
+                        }))
+                      }
+                      className="ps-input text-sm"
+                    />
+                    <div>
+                      <label className="text-xs text-[var(--ink-muted)]">
+                        Perguntas rápidas iniciais (uma por linha)
+                      </label>
+                      <textarea
+                        rows={3}
+                        value={selectedLesson.plan_content.warmupRetrieval.questions.join(
+                          "\n"
+                        )}
+                        onChange={(e) =>
+                          updateActivePlan((p) => ({
+                            ...p,
+                            warmupRetrieval: {
+                              ...p.warmupRetrieval,
+                              questions: e.target.value.split("\n"),
+                            },
+                          }))
+                        }
+                        className="ps-input mt-1 text-sm"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Block 3: Guided Instruction */}
+                  <div className="rounded-xl border border-[var(--hairline)] bg-[var(--bg-surface)] p-4 space-y-4">
+                    <div className="flex items-center justify-between">
+                      <h4 className="text-sm font-medium text-[var(--ink-primary)]">
+                        2. Exposição guiada focada nas lacunas
+                      </h4>
+                      <span className="font-mono-num text-xs text-[var(--ink-muted)]">
+                        {
+                          selectedLesson.plan_content.guidedInstruction
+                            .durationMin
+                        }{" "}
+                        min
+                      </span>
+                    </div>
+
+                    {selectedLesson.plan_content.guidedInstruction.chunks.map(
+                      (chunk, cIdx) => (
+                        <div
+                          key={cIdx}
+                          className="rounded-lg border border-[var(--hairline)] bg-[var(--bg-card)] p-3.5 space-y-2"
+                        >
+                          <input
+                            type="text"
+                            value={chunk.title}
+                            onChange={(e) =>
+                              updateActivePlan((p) => {
+                                const chunks = [...p.guidedInstruction.chunks];
+                                chunks[cIdx] = {
+                                  ...chunks[cIdx],
+                                  title: e.target.value,
+                                };
+                                return {
+                                  ...p,
+                                  guidedInstruction: {
+                                    ...p.guidedInstruction,
+                                    chunks,
+                                  },
+                                };
+                              })
+                            }
+                            className="ps-input font-medium text-sm"
+                          />
+                          <textarea
+                            rows={2}
+                            value={chunk.explanation}
+                            onChange={(e) =>
+                              updateActivePlan((p) => {
+                                const chunks = [...p.guidedInstruction.chunks];
+                                chunks[cIdx] = {
+                                  ...chunks[cIdx],
+                                  explanation: e.target.value,
+                                };
+                                return {
+                                  ...p,
+                                  guidedInstruction: {
+                                    ...p.guidedInstruction,
+                                    chunks,
+                                  },
+                                };
+                              })
+                            }
+                            className="ps-input text-sm"
+                          />
+                          <div className="grid gap-2 sm:grid-cols-2 text-xs">
+                            <div className="rounded bg-[var(--bg-surface)] p-2">
+                              <span className="font-medium text-[var(--mastery-critical)]">
+                                Lacuna atacada:{" "}
+                              </span>
+                              <span className="text-[var(--ink-secondary)]">
+                                {chunk.misconceptionAddressed}
+                              </span>
+                            </div>
+                            <div className="rounded bg-[var(--bg-surface)] p-2">
+                              <span className="font-medium text-[var(--accent)]">
+                                Quadro:{" "}
+                              </span>
+                              <span className="text-[var(--ink-secondary)]">
+                                {chunk.boardNotes}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="rounded bg-[var(--bg-surface)] p-2.5 text-xs text-[var(--ink-primary)]">
+                            <span className="font-medium">Exemplo resolvido: </span>
+                            {chunk.workedExample}
+                          </div>
+                        </div>
+                      )
+                    )}
+                  </div>
+
+                  {/* Block 4: Active Practice + Exit Ticket */}
+                  <div className="rounded-xl border border-[var(--hairline)] bg-[var(--bg-surface)] p-4 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <h4 className="text-sm font-medium text-[var(--ink-primary)]">
+                        3. Prática ativa e checagem final (Exit Ticket)
+                      </h4>
+                      <span className="font-mono-num text-xs text-[var(--ink-muted)]">
+                        {selectedLesson.plan_content.activePractice.durationMin}{" "}
+                        min
+                      </span>
+                    </div>
+
+                    <div className="space-y-2">
+                      {selectedLesson.plan_content.activePractice.activities.map(
+                        (act, aIdx) => (
+                          <div
+                            key={aIdx}
+                            className="rounded-lg border border-[var(--hairline)] bg-[var(--bg-card)] p-3 text-sm"
+                          >
+                            <p className="text-xs font-mono-num text-[var(--ink-muted)]">
+                              Atividade {aIdx + 1} · {act.difficulty}
+                            </p>
+                            <p className="mt-1 text-[var(--ink-primary)]">
+                              {act.prompt}
+                            </p>
+                            <p className="mt-1.5 text-xs text-[var(--ink-secondary)]">
+                              Resolução esperada: {act.expectedSolution}
+                            </p>
+                          </div>
+                        )
+                      )}
+                    </div>
+
+                    <div className="rounded-lg border border-[var(--accent)] bg-[var(--accent-soft)] p-3 text-xs text-[var(--ink-primary)]">
+                      <p className="font-medium text-[var(--accent)]">
+                        Exit Ticket (últimos 3 min)
+                      </p>
+                      <p className="mt-1">
+                        {
+                          selectedLesson.plan_content.activePractice.exitTicket
+                            .question
+                        }
+                      </p>
+                      <p className="mt-1 text-[var(--ink-secondary)]">
+                        Critério:{" "}
+                        {
+                          selectedLesson.plan_content.activePractice.exitTicket
+                            .masteryCriteria
+                        }
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Block 5: Homework & Spacing */}
+                  <div className="rounded-xl border border-[var(--hairline)] bg-[var(--bg-surface)] p-4 space-y-2 text-sm">
+                    <h4 className="font-medium text-[var(--ink-primary)]">
+                      4. Tarefa, diferenciação e revisão espaçada
+                    </h4>
+                    <p className="text-xs text-[var(--ink-secondary)]">
+                      <strong className="font-medium text-[var(--ink-primary)]">
+                        Tarefa:{" "}
+                      </strong>
+                      {
+                        selectedLesson.plan_content.homeworkAndSpacing
+                          .homeworkSummary
+                      }
+                    </p>
+                    <p className="text-xs text-[var(--ink-secondary)]">
+                      <strong className="font-medium text-[var(--ink-primary)]">
+                        Apoio (quem travou):{" "}
+                      </strong>
+                      {
+                        selectedLesson.plan_content.homeworkAndSpacing
+                          .differentiationSupport
+                      }
+                    </p>
+                    <p className="text-xs text-[var(--ink-secondary)]">
+                      <strong className="font-medium text-[var(--ink-primary)]">
+                        Desafio (quem avançou):{" "}
+                      </strong>
+                      {
+                        selectedLesson.plan_content.homeworkAndSpacing
+                          .differentiationChallenge
+                      }
+                    </p>
+                    <p className="text-xs text-[var(--ink-secondary)]">
+                      <strong className="font-medium text-[var(--ink-primary)]">
+                        Retomada espaçada:{" "}
+                      </strong>
+                      {
+                        selectedLesson.plan_content.homeworkAndSpacing
+                          .spacedReviewHook
+                      }
+                    </p>
+                  </div>
+
+                  {/* Linked assessments */}
+                  {linkedAssessments.length > 0 ? (
+                    <div className="rounded-xl border border-[var(--hairline)] bg-[var(--bg-page)] p-4">
+                      <p className="text-xs font-medium text-[var(--ink-muted)]">
+                        Avaliações e tarefas vinculadas a esta aula
+                      </p>
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        {linkedAssessments.map((a) => (
+                          <Link
+                            key={a.id}
+                            href={`/turmas/${classRecord.id}/avaliacoes`}
+                            className="inline-flex items-center gap-2 rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-medium text-[var(--accent)] hover:bg-[var(--accent-soft)]"
+                          >
+                            <span>{a.title}</span>
+                            <span className="font-mono-num">
+                              ({a.share_code})
+                            </span>
+                          </Link>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {/* Teacher Notes */}
+                  <div>
+                    <label
+                      htmlFor="lesson-teacher-notes"
+                      className="block text-xs font-medium text-[var(--ink-muted)]"
+                    >
+                      Anotações pessoais da aula
+                    </label>
+                    <textarea
+                      id="lesson-teacher-notes"
+                      rows={3}
+                      value={selectedLesson.teacher_notes}
+                      onChange={(e) =>
+                        setLessons((prev) =>
+                          prev.map((l) =>
+                            l.id === selectedLesson.id
+                              ? { ...l, teacher_notes: e.target.value }
+                              : l
+                          )
+                        )
+                      }
+                      placeholder="Registre observações da turma após aplicar esta aula"
+                      className="ps-input mt-1 text-sm"
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--hairline)] pt-4">
+                    <button
+                      type="button"
+                      disabled={Boolean(busyMsg)}
+                      onClick={() => handleGenerateSingleLesson(selectedLesson.id)}
+                      className="inline-flex h-9 items-center rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-raised)]"
+                    >
+                      Regerar plano desta aula
+                    </button>
+                    <button
+                      type="button"
+                      disabled={Boolean(busyMsg)}
+                      onClick={() => handleSaveActiveLesson()}
+                      className="inline-flex h-10 items-center gap-2 rounded-lg bg-[var(--accent)] px-4 text-sm font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-60"
+                    >
+                      <Save className="h-4 w-4" strokeWidth={1.5} />
+                      <span>Salvar aula</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
+}

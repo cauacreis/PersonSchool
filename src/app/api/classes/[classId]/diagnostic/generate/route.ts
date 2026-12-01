@@ -1,0 +1,86 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { generateDiagnosticAssessmentAI } from "@/lib/ai/generators";
+import { jsonError, requireTeacherApi } from "@/lib/api/http";
+import { persistGeneratedAssessment } from "@/lib/assessments/persistence";
+import type { TopicRecord } from "@/types/domain";
+
+export const maxDuration = 60;
+
+const GenerateDiagnosticSchema = z.object({
+  questionCount: z.number().int().min(4).max(20).default(10),
+  publishImmediately: z.boolean().default(false),
+});
+
+export async function POST(
+  request: Request,
+  context: { params: Promise<{ classId: string }> }
+) {
+  const auth = await requireTeacherApi();
+  if (!auth.ok) return auth.response;
+
+  const { classId } = await context.params;
+
+  try {
+    const body = await request.json().catch(() => ({}));
+    const parsed = GenerateDiagnosticSchema.safeParse(body);
+    if (!parsed.success) {
+      return jsonError("Parâmetros inválidos para gerar diagnóstico.", 400);
+    }
+
+    const { data: classRecord } = await auth.supabase
+      .from("classes")
+      .select("*")
+      .eq("id", classId)
+      .single();
+
+    if (!classRecord) {
+      return jsonError("Turma não encontrada.", 404);
+    }
+
+    const { data: topicsData } = await auth.supabase
+      .from("topics")
+      .select("*")
+      .eq("class_id", classId)
+      .order("order_index", { ascending: true });
+
+    const topics = (topicsData || []) as TopicRecord[];
+    if (topics.length === 0) {
+      return jsonError(
+        "Cadastre ao menos um tópico antes de gerar o diagnóstico.",
+        400
+      );
+    }
+
+    const generated = await generateDiagnosticAssessmentAI({
+      subject: classRecord.subject,
+      educationLevel: classRecord.education_level,
+      topics,
+      questionCount: parsed.data.questionCount,
+    });
+
+    const saved = await persistGeneratedAssessment({
+      supabase: auth.supabase,
+      classId,
+      assessmentType: "diagnostic",
+      generated,
+      topics,
+      isPublished: parsed.data.publishImmediately,
+    });
+
+    if (parsed.data.publishImmediately) {
+      await auth.supabase
+        .from("classes")
+        .update({ status: "diagnostic_open" })
+        .eq("id", classId);
+    }
+
+    return NextResponse.json(saved, { status: 201 });
+  } catch (error) {
+    const message =
+      error instanceof Error
+        ? error.message
+        : "Não foi possível gerar o diagnóstico.";
+    return jsonError(message, 500);
+  }
+}

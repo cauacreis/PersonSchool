@@ -1,0 +1,101 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { loadClassWorkspaceData } from "@/lib/analytics/load-class-data";
+import { generateTargetedAssessmentAI } from "@/lib/ai/generators";
+import { jsonError, requireTeacherApi } from "@/lib/api/http";
+import { persistGeneratedAssessment } from "@/lib/assessments/persistence";
+
+export const maxDuration = 60;
+
+const GenerateAssessmentSchema = z.object({
+  assessmentType: z.enum(["homework", "exam", "review"]),
+  titleHint: z.string().trim().max(200).optional(),
+  questionCount: z.number().int().min(3).max(20).default(8),
+  unitId: z.string().uuid().nullable().optional(),
+  lessonId: z.string().uuid().nullable().optional(),
+  topicIds: z.array(z.string().uuid()).optional(),
+  publishImmediately: z.boolean().default(false),
+});
+
+export async function POST(
+  request: Request,
+  context: { params: Promise<{ classId: string }> }
+) {
+  const auth = await requireTeacherApi();
+  if (!auth.ok) return auth.response;
+
+  const { classId } = await context.params;
+
+  try {
+    const body = await request.json();
+    const parsed = GenerateAssessmentSchema.safeParse(body);
+    if (!parsed.success) {
+      return jsonError("Parâmetros inválidos para gerar avaliação.", 400);
+    }
+
+    const workspace = await loadClassWorkspaceData(auth.supabase, classId);
+    if (!workspace) {
+      return jsonError("Turma não encontrada.", 404);
+    }
+    if (workspace.topics.length === 0) {
+      return jsonError("A turma não possui tópicos estruturados.", 400);
+    }
+
+    const topicIndexMap = new Map(workspace.topics.map((t, i) => [t.id, i]));
+    const selectedTopicIds = new Set(parsed.data.topicIds || []);
+
+    let lessonContext: string | undefined;
+    if (parsed.data.lessonId) {
+      const lesson = workspace.lessons.find((l) => l.id === parsed.data.lessonId);
+      if (lesson) {
+        lessonContext = `Aula ${lesson.lesson_number}: ${lesson.title} (${lesson.diagnostic_rationale})`;
+        for (const tid of lesson.topic_ids || []) {
+          selectedTopicIds.add(tid);
+        }
+      }
+    } else if (parsed.data.unitId) {
+      const unit = workspace.units.find((u) => u.id === parsed.data.unitId);
+      if (unit) {
+        lessonContext = `Unidade: ${unit.title} — ${unit.essential_question}`;
+      }
+    }
+
+    const focusIndexes =
+      selectedTopicIds.size > 0
+        ? [...selectedTopicIds]
+            .map((id) => topicIndexMap.get(id))
+            .filter((idx): idx is number => typeof idx === "number")
+        : workspace.topics.map((_, idx) => idx);
+
+    const generated = await generateTargetedAssessmentAI({
+      subject: workspace.classRecord.subject,
+      educationLevel: workspace.classRecord.education_level,
+      assessmentType: parsed.data.assessmentType,
+      titleHint: parsed.data.titleHint,
+      questionCount: parsed.data.questionCount,
+      topics: workspace.topics,
+      focusTopicIndexes: focusIndexes,
+      mastery: workspace.mastery,
+      lessonContext,
+    });
+
+    const saved = await persistGeneratedAssessment({
+      supabase: auth.supabase,
+      classId,
+      assessmentType: parsed.data.assessmentType,
+      generated,
+      topics: workspace.topics,
+      unitId: parsed.data.unitId ?? null,
+      lessonId: parsed.data.lessonId ?? null,
+      isPublished: parsed.data.publishImmediately,
+    });
+
+    return NextResponse.json(saved, { status: 201 });
+  } catch (error) {
+    const message =
+      error instanceof Error
+        ? error.message
+        : "Não foi possível gerar a avaliação.";
+    return jsonError(message, 500);
+  }
+}

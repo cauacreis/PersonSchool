@@ -1,0 +1,856 @@
+"use client";
+
+import { useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import {
+  AlertCircle,
+  Check,
+  Download,
+  Plus,
+  Printer,
+  QrCode,
+  Save,
+  Trash2,
+} from "lucide-react";
+import { SelectablePill } from "@/components/ui/mastery-margin";
+import { ModalDialog } from "@/components/ui/modal-dialog";
+import { QrCodeBox } from "@/components/ui/qr-code-box";
+import {
+  ASSESSMENT_TYPE_LABELS,
+  BLOOM_LABELS,
+  downloadTextFile,
+  formatPct,
+} from "@/lib/utils";
+import type {
+  AssessmentQuestionRecord,
+  AssessmentRecord,
+  AssessmentType,
+  ClassRecord,
+  LessonRecord,
+  MasteryReport,
+  RoadmapUnitRecord,
+  StudentRecord,
+  SubmissionRecord,
+  TopicRecord,
+} from "@/types/domain";
+
+interface AssessmentsHubProps {
+  classRecord: ClassRecord;
+  topics: TopicRecord[];
+  units: RoadmapUnitRecord[];
+  lessons: LessonRecord[];
+  initialAssessments: AssessmentRecord[];
+  initialQuestions: AssessmentQuestionRecord[];
+  submissions: SubmissionRecord[];
+  students: StudentRecord[];
+  mastery: MasteryReport;
+}
+
+function assessmentToMarkdown(
+  assessment: AssessmentRecord,
+  questions: AssessmentQuestionRecord[]
+): string {
+  const lines = [
+    `# ${assessment.title}`,
+    `Tipo: ${ASSESSMENT_TYPE_LABELS[assessment.assessment_type]}`,
+    "",
+    assessment.instructions,
+    "",
+    "## Questões",
+    "",
+  ];
+  questions.forEach((q, idx) => {
+    lines.push(`### Questão ${idx + 1} (${q.points} pt)`);
+    lines.push(q.prompt);
+    if (q.question_type === "multiple_choice" && Array.isArray(q.options)) {
+      q.options.forEach((o, oIdx) => {
+        const mark = q.correct_option_index === oIdx ? " [CORRETA]" : "";
+        lines.push(`- ${String.fromCharCode(65 + oIdx)}) ${o.label}${mark}`);
+      });
+    } else {
+      lines.push(`- Resposta esperada: ${q.expected_answer || ""}`);
+      if (q.rubric) {
+        lines.push(`- Rubrica excelente: ${q.rubric.excellent}`);
+      }
+    }
+    lines.push("");
+  });
+  return lines.join("\n");
+}
+
+export function AssessmentsHub({
+  classRecord,
+  topics,
+  units,
+  lessons,
+  initialAssessments,
+  initialQuestions,
+  submissions,
+  students,
+  mastery,
+}: AssessmentsHubProps) {
+  const router = useRouter();
+  const [assessments, setAssessments] = useState(initialAssessments);
+  const [questions, setQuestions] = useState(initialQuestions);
+
+  // Generator state
+  const [genOpen, setGenOpen] = useState(false);
+  const [genType, setGenType] = useState<"homework" | "exam" | "review">(
+    "homework"
+  );
+  const [genTitleHint, setGenTitleHint] = useState("");
+  const [genCount, setGenCount] = useState(6);
+  const [genUnitId, setGenUnitId] = useState("");
+  const [genLessonId, setGenLessonId] = useState("");
+  const [genTopicIds, setGenTopicIds] = useState<string[]>(() =>
+    mastery.topicMasteries
+      .filter((t) => t.band === "critical" || t.band === "developing")
+      .map((t) => t.topicId)
+  );
+  const [genPublish, setGenPublish] = useState(true);
+
+  // Active modals
+  const [qrAssessment, setQrAssessment] = useState<AssessmentRecord | null>(
+    null
+  );
+  const [editAssessment, setEditAssessment] =
+    useState<AssessmentRecord | null>(null);
+  const [editQuestions, setEditQuestions] = useState<
+    AssessmentQuestionRecord[]
+  >([]);
+  const [refineText, setRefineText] = useState("");
+  const [deleteTarget, setDeleteTarget] = useState<AssessmentRecord | null>(
+    null
+  );
+
+  const [busyMsg, setBusyMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
+
+  const studentMap = new Map(students.map((s) => [s.id, s]));
+
+  function toggleGenTopic(topicId: string) {
+    setGenTopicIds((prev) =>
+      prev.includes(topicId)
+        ? prev.filter((id) => id !== topicId)
+        : [...prev, topicId]
+    );
+  }
+
+  async function handleGenerateAssessment(e: React.FormEvent) {
+    e.preventDefault();
+    setErrorMsg(null);
+    setNoticeMsg(null);
+    setBusyMsg("Gerando avaliação direcionada às lacunas da turma...");
+    try {
+      const res = await fetch(
+        `/api/classes/${classRecord.id}/assessments/generate`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            assessmentType: genType,
+            titleHint: genTitleHint.trim() || undefined,
+            questionCount: genCount,
+            unitId: genUnitId || null,
+            lessonId: genLessonId || null,
+            topicIds: genTopicIds,
+            publishImmediately: genPublish,
+          }),
+        }
+      );
+      const body = await res.json();
+      if (!res.ok) {
+        setErrorMsg(body.error || "Não foi possível gerar a avaliação.");
+        return;
+      }
+
+      setAssessments((prev) => [...prev, body.assessment]);
+      setQuestions((prev) => [...prev, ...(body.questions || [])]);
+      setGenOpen(false);
+      setGenTitleHint("");
+      setNoticeMsg(`"${body.assessment.title}" criada.`);
+      router.refresh();
+    } catch {
+      setErrorMsg("Erro ao gerar avaliação.");
+    } finally {
+      setBusyMsg(null);
+    }
+  }
+
+  async function handleToggleOpen(a: AssessmentRecord) {
+    const nextOpen = a.status !== "open";
+    setBusyMsg("Atualizando publicação...");
+    try {
+      const res = await fetch(`/api/assessments/${a.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          isPublished: nextOpen,
+          status: nextOpen ? "open" : "closed",
+        }),
+      });
+      const body = await res.json();
+      if (res.ok && body.assessment) {
+        setAssessments((prev) =>
+          prev.map((item) => (item.id === a.id ? body.assessment : item))
+        );
+        router.refresh();
+      }
+    } finally {
+      setBusyMsg(null);
+    }
+  }
+
+  function openEditor(a: AssessmentRecord) {
+    setEditAssessment(a);
+    setEditQuestions(questions.filter((q) => q.assessment_id === a.id));
+    setRefineText("");
+  }
+
+  async function handleSaveEditedQuestions() {
+    if (!editAssessment) return;
+    setBusyMsg("Salvando questões da avaliação...");
+    try {
+      const metaRes = await fetch(`/api/assessments/${editAssessment.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: editAssessment.title,
+          instructions: editAssessment.instructions,
+          allowStudentFeedback: editAssessment.allow_student_feedback,
+        }),
+      });
+      if (metaRes.ok) {
+        const metaBody = await metaRes.json();
+        setAssessments((prev) =>
+          prev.map((a) =>
+            a.id === editAssessment.id ? metaBody.assessment : a
+          )
+        );
+      }
+
+      const qRes = await fetch(
+        `/api/assessments/${editAssessment.id}/questions`,
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            questions: editQuestions.map((q) => ({
+              id: q.id,
+              topicId: q.topic_id,
+              questionType: q.question_type,
+              bloomLevel: q.bloom_level,
+              prompt: q.prompt,
+              options: q.options,
+              correctOptionIndex: q.correct_option_index,
+              expectedAnswer: q.expected_answer,
+              rubric: q.rubric,
+              points: Number(q.points) || 1,
+            })),
+          }),
+        }
+      );
+      const qBody = await qRes.json();
+      if (!qRes.ok) {
+        setErrorMsg(qBody.error || "Erro ao salvar questões.");
+        return;
+      }
+      setQuestions((prev) => [
+        ...prev.filter((q) => q.assessment_id !== editAssessment.id),
+        ...(qBody.questions || []),
+      ]);
+      setEditAssessment(null);
+      setNoticeMsg("Avaliação atualizada.");
+      router.refresh();
+    } finally {
+      setBusyMsg(null);
+    }
+  }
+
+  async function handleRefineEdited(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editAssessment || refineText.trim().length < 4) return;
+    setBusyMsg("Aplicando ajuste via IA...");
+    try {
+      const res = await fetch("/api/ai/refine", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          classId: classRecord.id,
+          targetType:
+            editAssessment.assessment_type === "diagnostic"
+              ? "diagnostic"
+              : "assessment",
+          targetId: editAssessment.id,
+          instruction: refineText.trim(),
+        }),
+      });
+      const body = await res.json();
+      if (!res.ok) {
+        setErrorMsg(body.error || "Não foi possível refinar a avaliação.");
+        return;
+      }
+      setEditAssessment(body.assessment);
+      setEditQuestions(body.questions || []);
+      setAssessments((prev) =>
+        prev.map((a) => (a.id === editAssessment.id ? body.assessment : a))
+      );
+      setQuestions((prev) => [
+        ...prev.filter((q) => q.assessment_id !== editAssessment.id),
+        ...(body.questions || []),
+      ]);
+      setRefineText("");
+      setNoticeMsg(body.summaryOfChanges || "Avaliação ajustada.");
+      router.refresh();
+    } finally {
+      setBusyMsg(null);
+    }
+  }
+
+  async function handleConfirmDelete() {
+    if (!deleteTarget) return;
+    setBusyMsg("Excluindo avaliação...");
+    try {
+      const res = await fetch(`/api/assessments/${deleteTarget.id}`, {
+        method: "DELETE",
+      });
+      if (res.ok) {
+        setAssessments((prev) =>
+          prev.filter((a) => a.id !== deleteTarget.id)
+        );
+        setDeleteTarget(null);
+        router.refresh();
+      }
+    } finally {
+      setBusyMsg(null);
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h2 className="font-editorial text-2xl font-normal text-[var(--ink-primary)]">
+            Tarefas, provas e revisões
+          </h2>
+          <p className="mt-1 text-sm text-[var(--ink-secondary)]">
+            Gere atividades focadas nos tópicos com menor domínio. Aplique online pelo código da sala ou imprima em PDF A4.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setGenOpen(true)}
+          className="inline-flex h-10 items-center gap-2 rounded-lg bg-[var(--accent)] px-4 text-sm font-medium text-white hover:bg-[var(--accent-hover)]"
+        >
+          <Plus className="h-4 w-4" strokeWidth={1.5} />
+          <span>Gerar nova avaliação</span>
+        </button>
+      </div>
+
+      {errorMsg ? (
+        <div
+          role="alert"
+          className="flex items-center gap-2 rounded-xl border border-[#E9BEBA] bg-[var(--mastery-critical-soft)] px-4 py-3 text-sm text-[var(--mastery-critical)]"
+        >
+          <AlertCircle className="h-4 w-4 shrink-0" strokeWidth={1.5} />
+          <span>{errorMsg}</span>
+        </div>
+      ) : null}
+
+      {busyMsg || noticeMsg ? (
+        <div
+          role="status"
+          className="rounded-xl border border-[var(--hairline-strong)] bg-[var(--bg-card)] px-4 py-3 text-sm text-[var(--ink-primary)]"
+        >
+          {busyMsg || noticeMsg}
+        </div>
+      ) : null}
+
+      {/* Assessments list */}
+      {assessments.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-[var(--hairline-strong)] bg-[var(--bg-card)] p-12 text-center">
+          <p className="text-sm text-[var(--ink-secondary)]">
+            Nenhuma avaliação criada nesta turma ainda.
+          </p>
+        </div>
+      ) : (
+        <div className="grid gap-4 md:grid-cols-2">
+          {assessments.map((a) => {
+            const qList = questions.filter((q) => q.assessment_id === a.id);
+            const subList = submissions.filter((s) => s.assessment_id === a.id);
+            const gradedScores = subList
+              .filter((s) => s.total_score_pct !== null)
+              .map((s) => Number(s.total_score_pct));
+            const avg =
+              gradedScores.length > 0
+                ? gradedScores.reduce((x, y) => x + y, 0) / gradedScores.length
+                : null;
+
+            return (
+              <div
+                key={a.id}
+                className="flex flex-col justify-between rounded-2xl border border-[var(--hairline)] bg-[var(--bg-card)] p-5"
+              >
+                <div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="rounded bg-[var(--bg-raised)] px-2 py-0.5 text-xs font-medium text-[var(--ink-secondary)]">
+                      {ASSESSMENT_TYPE_LABELS[a.assessment_type]}
+                    </span>
+                    <span className="font-mono-num text-xs text-[var(--ink-muted)]">
+                      Código: {a.share_code}
+                    </span>
+                  </div>
+
+                  <h3 className="mt-2.5 text-lg font-medium text-[var(--ink-primary)]">
+                    {a.title}
+                  </h3>
+                  <p className="mt-1 font-mono-num text-xs text-[var(--ink-secondary)]">
+                    {qList.length} questões · {subList.length} entregas · Média:{" "}
+                    {formatPct(avg)}
+                  </p>
+
+                  {subList.length > 0 ? (
+                    <div className="mt-3 rounded-lg border border-[var(--hairline)] bg-[var(--bg-surface)] p-2.5 text-xs">
+                      <p className="font-medium text-[var(--ink-muted)]">
+                        Últimas entregas
+                      </p>
+                      <div className="mt-1 space-y-1">
+                        {subList.slice(0, 3).map((s) => (
+                          <div
+                            key={s.id}
+                            className="flex items-center justify-between text-[var(--ink-primary)]"
+                          >
+                            <span>
+                              {studentMap.get(s.student_id)?.display_name ||
+                                "Aluno"}
+                            </span>
+                            <span className="font-mono-num">
+                              {formatPct(
+                                s.total_score_pct !== null
+                                  ? Number(s.total_score_pct)
+                                  : null
+                              )}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--hairline)] pt-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <SelectablePill
+                      selected={a.status === "open"}
+                      label={a.status === "open" ? "Aberta" : "Fechada"}
+                      onClick={() => handleToggleOpen(a)}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setQrAssessment(a)}
+                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-raised)]"
+                    >
+                      <QrCode className="h-3.5 w-3.5" strokeWidth={1.5} />
+                      <span>QR / Link</span>
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => openEditor(a)}
+                      className="rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-raised)]"
+                    >
+                      Editar
+                    </button>
+                    <Link
+                      href={`/print/assessment/${a.id}`}
+                      target="_blank"
+                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-raised)]"
+                    >
+                      <Printer className="h-3.5 w-3.5" strokeWidth={1.5} />
+                      <span>PDF</span>
+                    </Link>
+                    <button
+                      type="button"
+                      aria-label="Baixar Markdown"
+                      onClick={() =>
+                        downloadTextFile(
+                          `${a.share_code.toLowerCase()}.md`,
+                          assessmentToMarkdown(a, qList)
+                        )
+                      }
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--bg-raised)]"
+                    >
+                      <Download className="h-3.5 w-3.5" strokeWidth={1.5} />
+                    </button>
+                    {a.assessment_type !== "diagnostic" ? (
+                      <button
+                        type="button"
+                        aria-label="Excluir avaliação"
+                        onClick={() => setDeleteTarget(a)}
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--hairline)] text-[var(--mastery-critical)] hover:bg-[var(--mastery-critical-soft)]"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" strokeWidth={1.5} />
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Generate New Assessment Modal */}
+      <ModalDialog
+        open={genOpen}
+        onClose={() => !busyMsg && setGenOpen(false)}
+        title="Gerar tarefa, prova ou revisão"
+        description="Direciona automaticamente as questões para os tópicos com maior necessidade de reforço."
+        size="lg"
+        preventBackdropDismiss={Boolean(busyMsg)}
+      >
+        <form onSubmit={handleGenerateAssessment} className="space-y-4">
+          <div className="flex flex-wrap gap-2">
+            {(["homework", "exam", "review"] as const).map((typeKey) => (
+              <SelectablePill
+                key={typeKey}
+                selected={genType === typeKey}
+                label={ASSESSMENT_TYPE_LABELS[typeKey as AssessmentType]}
+                onClick={() => setGenType(typeKey)}
+              />
+            ))}
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label className="block text-xs font-medium text-[var(--ink-muted)]">
+                Título ou foco específico (opcional)
+              </label>
+              <input
+                type="text"
+                value={genTitleHint}
+                onChange={(e) => setGenTitleHint(e.target.value)}
+                placeholder="Ex: Lista de reforço em frações"
+                className="ps-input mt-1 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[var(--ink-muted)]">
+                Quantidade de questões
+              </label>
+              <input
+                type="number"
+                min={3}
+                max={20}
+                value={genCount}
+                onChange={(e) =>
+                  setGenCount(Math.max(3, Math.min(20, Number(e.target.value) || 6)))
+                }
+                className="ps-input mt-1 font-mono-num text-sm"
+              />
+            </div>
+            {units.length > 0 ? (
+              <div>
+                <label className="block text-xs font-medium text-[var(--ink-muted)]">
+                  Vincular à unidade (opcional)
+                </label>
+                <select
+                  value={genUnitId}
+                  onChange={(e) => setGenUnitId(e.target.value)}
+                  className="ps-input mt-1 text-sm"
+                >
+                  <option value="">Turma geral</option>
+                  {units.map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : null}
+            {lessons.length > 0 ? (
+              <div>
+                <label className="block text-xs font-medium text-[var(--ink-muted)]">
+                  Vincular à aula (opcional)
+                </label>
+                <select
+                  value={genLessonId}
+                  onChange={(e) => setGenLessonId(e.target.value)}
+                  className="ps-input mt-1 text-sm"
+                >
+                  <option value="">Sem aula específica</option>
+                  {lessons.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      Aula {l.lesson_number}: {l.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : null}
+          </div>
+
+          <div>
+            <p className="mb-2 text-xs font-medium text-[var(--ink-muted)]">
+              Tópicos prioritários ({genTopicIds.length} selecionados)
+            </p>
+            <div className="flex max-h-40 flex-wrap gap-2 overflow-y-auto rounded-lg border border-[var(--hairline)] bg-[var(--bg-page)] p-3">
+              {topics.map((t) => (
+                <SelectablePill
+                  key={t.id}
+                  selected={genTopicIds.includes(t.id)}
+                  label={t.title}
+                  onClick={() => toggleGenTopic(t.id)}
+                />
+              ))}
+            </div>
+          </div>
+
+          <SelectablePill
+            selected={genPublish}
+            label="Publicar imediatamente para os alunos responderem online"
+            onClick={() => setGenPublish((v) => !v)}
+          />
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              disabled={Boolean(busyMsg)}
+              onClick={() => setGenOpen(false)}
+              className="h-9 rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-4 text-sm text-[var(--ink-primary)]"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              disabled={Boolean(busyMsg)}
+              className="h-9 rounded-lg bg-[var(--accent)] px-4 text-sm font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-60"
+            >
+              {busyMsg ? "Gerando..." : "Gerar avaliação"}
+            </button>
+          </div>
+        </form>
+      </ModalDialog>
+
+      {/* QR Code Modal */}
+      <ModalDialog
+        open={Boolean(qrAssessment)}
+        onClose={() => setQrAssessment(null)}
+        title={qrAssessment?.title || "Compartilhar avaliação"}
+      >
+        {qrAssessment ? <QrCodeBox shareCode={qrAssessment.share_code} /> : null}
+      </ModalDialog>
+
+      {/* Edit Assessment Modal */}
+      <ModalDialog
+        open={Boolean(editAssessment)}
+        onClose={() => !busyMsg && setEditAssessment(null)}
+        title="Editar avaliação e questões"
+        size="lg"
+        preventBackdropDismiss={Boolean(busyMsg)}
+      >
+        {editAssessment ? (
+          <div className="max-h-[75vh] space-y-4 overflow-y-auto pr-1">
+            <form
+              onSubmit={handleRefineEdited}
+              className="flex flex-col gap-2 sm:flex-row"
+            >
+              <input
+                type="text"
+                value={refineText}
+                onChange={(e) => setRefineText(e.target.value)}
+                placeholder="Pedir ajuste via IA nesta avaliação..."
+                className="ps-input flex-1 text-sm"
+              />
+              <button
+                type="submit"
+                disabled={Boolean(busyMsg) || refineText.trim().length < 4}
+                className="h-10 shrink-0 rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--ink-primary)]"
+              >
+                Refinar com IA
+              </button>
+            </form>
+
+            <div>
+              <label className="block text-xs text-[var(--ink-muted)]">
+                Título
+              </label>
+              <input
+                type="text"
+                value={editAssessment.title}
+                onChange={(e) =>
+                  setEditAssessment({
+                    ...editAssessment,
+                    title: e.target.value,
+                  })
+                }
+                className="ps-input mt-1 text-sm"
+              />
+            </div>
+
+            <div className="space-y-3">
+              {editQuestions.map((q, idx) => (
+                <div
+                  key={q.id}
+                  className="rounded-xl border border-[var(--hairline)] bg-[var(--bg-surface)] p-3.5"
+                >
+                  <div className="flex items-center justify-between text-xs text-[var(--ink-muted)]">
+                    <span className="font-mono-num">
+                      Questão {idx + 1} · {BLOOM_LABELS[q.bloom_level]}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditQuestions((prev) =>
+                          prev.filter((item) => item.id !== q.id)
+                        )
+                      }
+                      className="text-[var(--mastery-critical)] hover:underline"
+                    >
+                      Remover
+                    </button>
+                  </div>
+                  <textarea
+                    rows={2}
+                    value={q.prompt}
+                    onChange={(e) =>
+                      setEditQuestions((prev) =>
+                        prev.map((item) =>
+                          item.id === q.id
+                            ? { ...item, prompt: e.target.value }
+                            : item
+                        )
+                      )
+                    }
+                    className="ps-input mt-2 text-sm"
+                  />
+                  {q.question_type === "multiple_choice" &&
+                  Array.isArray(q.options) ? (
+                    <div className="mt-2 space-y-1.5">
+                      {q.options.map((opt, oIdx) => (
+                        <div key={oIdx} className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditQuestions((prev) =>
+                                prev.map((item) =>
+                                  item.id === q.id
+                                    ? { ...item, correct_option_index: oIdx }
+                                    : item
+                                )
+                              )
+                            }
+                            className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded border text-xs ${
+                              q.correct_option_index === oIdx
+                                ? "border-[var(--mastery-proficient)] bg-[var(--mastery-proficient)] text-white"
+                                : "border-[var(--hairline)] bg-[var(--bg-card)] text-[var(--ink-muted)]"
+                            }`}
+                          >
+                            {q.correct_option_index === oIdx ? (
+                              <Check className="h-3.5 w-3.5" strokeWidth={2} />
+                            ) : (
+                              String.fromCharCode(65 + oIdx)
+                            )}
+                          </button>
+                          <input
+                            type="text"
+                            value={opt.label}
+                            onChange={(e) =>
+                              setEditQuestions((prev) =>
+                                prev.map((item) => {
+                                  if (item.id !== q.id || !item.options)
+                                    return item;
+                                  const nextOpts = [...item.options];
+                                  nextOpts[oIdx] = {
+                                    ...nextOpts[oIdx],
+                                    label: e.target.value,
+                                  };
+                                  return { ...item, options: nextOpts };
+                                })
+                              )
+                            }
+                            className="ps-input py-1 text-xs"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <textarea
+                      rows={2}
+                      value={q.expected_answer || ""}
+                      onChange={(e) =>
+                        setEditQuestions((prev) =>
+                          prev.map((item) =>
+                            item.id === q.id
+                              ? { ...item, expected_answer: e.target.value }
+                              : item
+                          )
+                        )
+                      }
+                      className="ps-input mt-2 text-xs"
+                    />
+                  )}
+                </div>
+              ))}
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditAssessment(null)}
+                className="h-9 rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-4 text-sm text-[var(--ink-primary)]"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(busyMsg)}
+                onClick={handleSaveEditedQuestions}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 text-sm font-medium text-white hover:bg-[var(--accent-hover)]"
+              >
+                <Save className="h-4 w-4" strokeWidth={1.5} />
+                <span>Salvar alterações</span>
+              </button>
+            </div>
+          </div>
+        ) : null}
+      </ModalDialog>
+
+      {/* Delete Confirmation Modal */}
+      <ModalDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => !busyMsg && setDeleteTarget(null)}
+        title="Excluir avaliação"
+        description={
+          deleteTarget
+            ? `Tem certeza que deseja excluir "${deleteTarget.title}" e todas as entregas vinculadas?`
+            : undefined
+        }
+        preventBackdropDismiss={Boolean(busyMsg)}
+      >
+        <div className="flex justify-end gap-2">
+          <button
+            type="button"
+            autoFocus
+            onClick={() => setDeleteTarget(null)}
+            className="h-9 rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-4 text-sm font-medium text-[var(--ink-primary)]"
+          >
+            Cancelar
+          </button>
+          <button
+            type="button"
+            disabled={Boolean(busyMsg)}
+            onClick={handleConfirmDelete}
+            className="h-9 rounded-lg bg-[var(--mastery-critical)] px-4 text-sm font-medium text-white hover:opacity-90"
+          >
+            Confirmar exclusão
+          </button>
+        </div>
+      </ModalDialog>
+    </div>
+  );
+}

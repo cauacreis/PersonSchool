@@ -27,6 +27,8 @@ npm install
 - `SUPABASE_SERVICE_ROLE_KEY`
 - `GOOGLE_GENERATIVE_AI_API_KEY`
 - `GEMINI_MODEL=gemini-flash-lite-latest`
+- `GROQ_API_KEY` *(opcional — fallback automático 1 se o Gemini falhar/estourar cota)*
+- `OPENROUTER_API_KEY` *(opcional — fallback automático 2 com modelos `:free`)*
 - `NEXT_PUBLIC_APP_URL=http://localhost:3000`
 
 3. Aplique a migration `supabase/migrations/0001_initial_schema.sql` no SQL Editor do seu projeto Supabase.

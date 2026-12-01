@@ -1,6 +1,6 @@
 import { generateText, Output } from "ai";
 import type { z } from "zod";
-import { getGeminiModelCandidates } from "./client";
+import { getAiModelCandidates } from "./client";
 import {
   buildDiagnosticPrompt,
   buildExtractTopicsPrompt,
@@ -35,33 +35,58 @@ import type {
   TopicRecord,
 } from "@/types/domain";
 
-function isTransientModelError(error: unknown): boolean {
+const TOTAL_AI_BUDGET_MS = 52_000;
+
+const FALLBACK_STATUS_CODES = new Set([
+  400, 401, 402, 403, 404, 408, 413, 422, 429, 500, 502, 503, 504,
+]);
+
+function shouldFallbackModelError(error: unknown): boolean {
   if (!error || typeof error !== "object") return false;
-  const statusCode = (error as { statusCode?: unknown }).statusCode;
+  const errObj = error as {
+    statusCode?: unknown;
+    name?: unknown;
+    message?: unknown;
+    cause?: { statusCode?: unknown; name?: unknown; message?: unknown };
+  };
+
   if (
-    typeof statusCode === "number" &&
-    [404, 429, 500, 502, 503, 504].includes(statusCode)
+    (typeof errObj.statusCode === "number" &&
+      FALLBACK_STATUS_CODES.has(errObj.statusCode)) ||
+    (typeof errObj.cause?.statusCode === "number" &&
+      FALLBACK_STATUS_CODES.has(errObj.cause.statusCode))
   ) {
     return true;
   }
 
-  const name = (error as { name?: unknown }).name;
   const message =
-    error instanceof Error
-      ? error.message
-      : String((error as { message?: unknown }).message || "");
-  const combined = `${String(name || "")} ${message}`.toLowerCase();
+    error instanceof Error ? error.message : String(errObj.message || "");
+  const causeMsg = String(errObj.cause?.message || "");
+  const combined = `${String(errObj.name || "")} ${String(
+    errObj.cause?.name || ""
+  )} ${message} ${causeMsg}`.toLowerCase();
 
   return (
+    combined.includes("noobjectgenerated") ||
+    combined.includes("jsonparse") ||
+    combined.includes("typevalidation") ||
+    combined.includes("apicall") ||
     combined.includes("unavailable") ||
     combined.includes("high demand") ||
     combined.includes("no longer available") ||
     combined.includes("overloaded") ||
     combined.includes("rate limit") ||
+    combined.includes("quota") ||
+    combined.includes("too many requests") ||
+    combined.includes("token") ||
+    combined.includes("payload too large") ||
+    combined.includes("structured output") ||
+    combined.includes("response_format") ||
     combined.includes("timeout") ||
     combined.includes("aborted") ||
     combined.includes("503") ||
-    combined.includes("429")
+    combined.includes("429") ||
+    combined.includes("413")
   );
 }
 
@@ -69,36 +94,40 @@ async function generateStructured<SCHEMA extends z.ZodTypeAny>(
   schema: SCHEMA,
   prompt: string
 ): Promise<z.infer<SCHEMA>> {
-  const candidates = getGeminiModelCandidates();
+  const candidates = getAiModelCandidates();
+  const deadline = Date.now() + TOTAL_AI_BUDGET_MS;
   let lastError: unknown;
 
   for (let i = 0; i < candidates.length; i++) {
     const candidate = candidates[i];
+    const remainingMs = deadline - Date.now();
+    if (remainingMs < 3_000) {
+      break;
+    }
+
     try {
       const { output } = await generateText({
         model: candidate.model,
         system: PEDAGOGICAL_SYSTEM_PROMPT,
         output: Output.object({ schema }),
         prompt,
-        providerOptions: {
-          google: {
-            thinkingConfig: {
-              thinkingLevel: "low",
-            },
-          },
-        },
+        ...(candidate.providerOptions
+          ? { providerOptions: candidate.providerOptions }
+          : {}),
         maxRetries: 0,
-        abortSignal: AbortSignal.timeout(22_000),
+        abortSignal: AbortSignal.timeout(
+          Math.min(candidate.timeoutMs, remainingMs)
+        ),
       });
       return output as z.infer<SCHEMA>;
     } catch (error) {
       lastError = error;
       const hasNext = i < candidates.length - 1;
-      if (hasNext && isTransientModelError(error)) {
+      if (hasNext && shouldFallbackModelError(error)) {
         const reason =
           error instanceof Error ? error.message.slice(0, 120) : "transient";
         console.warn(
-          `[PersonSchool AI] Model ${candidate.id} unavailable (${reason}); falling back to ${candidates[i + 1].id}.`
+          `[PersonSchool AI] ${candidate.provider}/${candidate.id} falhou (${reason}); tentando fallback ${candidates[i + 1].provider}/${candidates[i + 1].id}.`
         );
         continue;
       }
@@ -108,7 +137,9 @@ async function generateStructured<SCHEMA extends z.ZodTypeAny>(
 
   throw lastError instanceof Error
     ? lastError
-    : new Error("Nenhum modelo Gemini disponível respondeu no momento.");
+    : new Error(
+        "Nenhum modelo de IA disponível respondeu no momento. Tente novamente em instantes."
+      );
 }
 
 export async function extractCurriculumTopicsAI(params: {

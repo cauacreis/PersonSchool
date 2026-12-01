@@ -16,7 +16,11 @@ const IGNORED_FILES = new Set([".env.example", "scripts/check-secrets.mjs"]);
 const PATTERNS = [
   { name: "Google API Key", regex: /AIzaSy[0-9A-Za-z_-]{20,}/g },
   { name: "Supabase Secret Key", regex: /sb_secret_[0-9A-Za-z_-]{16,}/g },
-  { name: "Secret Key Prefix (sk-)", regex: /\bsk-(?:proj-|live-|test-)?[0-9A-Za-z_-]{20,}\b/g },
+  {
+    name: "Secret Key Prefix (sk-)",
+    regex: /\bsk-(?:or-v1-|proj-|live-|test-)?[0-9A-Za-z_-]{20,}\b/g,
+  },
+  { name: "Groq API Key", regex: /\bgsk_[0-9A-Za-z]{20,}\b/g },
   {
     name: "Supabase Service Role Key assignment",
     regex: /SUPABASE_SERVICE_ROLE_KEY\s*=\s*["']?[A-Za-z0-9._-]{20,}["']?/g,

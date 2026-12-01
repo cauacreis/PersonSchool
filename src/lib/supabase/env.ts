@@ -11,8 +11,16 @@ export function hasSupabaseAdminEnv(): boolean {
   );
 }
 
+export function hasAiProviderEnv(): boolean {
+  return Boolean(
+    process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim() ||
+      process.env.GROQ_API_KEY?.trim() ||
+      process.env.OPENROUTER_API_KEY?.trim()
+  );
+}
+
 export function hasGeminiEnv(): boolean {
-  return Boolean(process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim());
+  return hasAiProviderEnv();
 }
 
 export function getAppBaseUrl(request?: Request): string {

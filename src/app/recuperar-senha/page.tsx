@@ -23,17 +23,24 @@ export default function RecuperarSenhaPage() {
 
   useEffect(() => {
     const hash = window.location.hash;
+    const searchParams = new URLSearchParams(window.location.search);
+    const hasRecoveryQuery = searchParams.get("mode") === "recovery";
     let active = true;
 
     if (
-      hash &&
-      (hash.includes("type=recovery") || hash.includes("access_token="))
+      hasRecoveryQuery ||
+      (hash &&
+        (hash.includes("type=recovery") || hash.includes("access_token=")))
     ) {
-      // Clean sensitive URL fragment after consumption
+      // Clean URL parameters / fragments after consumption
+      if (hasRecoveryQuery) {
+        searchParams.delete("mode");
+      }
+      const nextSearch = searchParams.toString();
       window.history.replaceState(
         null,
         document.title,
-        window.location.pathname + window.location.search
+        `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}`
       );
       queueMicrotask(() => {
         if (active) setIsRecoveryMode(true);
@@ -70,7 +77,7 @@ export default function RecuperarSenhaPage() {
     try {
       const supabase = createClient();
       await supabase.auth.resetPasswordForEmail(email.trim(), {
-        redirectTo: `${window.location.origin}/recuperar-senha`,
+        redirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent("/recuperar-senha?mode=recovery")}`,
       });
       // Non-enumerative message
       setStatusMsg(

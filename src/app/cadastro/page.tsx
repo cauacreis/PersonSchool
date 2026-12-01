@@ -57,7 +57,7 @@ export default function CadastroPage() {
         email: email.trim(),
         password,
         options: {
-          emailRedirectTo: `${window.location.origin}/login`,
+          emailRedirectTo: `${window.location.origin}/auth/callback?next=%2Fdashboard`,
           data: {
             full_name: fullName.trim(),
             accepted_terms_at: new Date().toISOString(),

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AlertCircle, Check } from "lucide-react";
 import { BrandMark } from "@/components/layout/app-header";
+import { ResendConfirmationButton } from "@/components/auth/resend-confirmation-button";
 import { useFormValidationSync } from "@/components/ui/form-aria-sync";
 import { createClient } from "@/lib/supabase/client";
 
@@ -32,6 +33,7 @@ export default function CadastroPage() {
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
+  const [submittedEmail, setSubmittedEmail] = useState("");
 
   const strength = useMemo(() => evaluatePasswordStrength(password), [password]);
 
@@ -79,8 +81,9 @@ export default function CadastroPage() {
         return;
       }
 
+      setSubmittedEmail(email.trim());
       setNoticeMsg(
-        "Conta criada. Confira seu e-mail para confirmar o cadastro e depois faça login."
+        "Conta criada. Confira seu e-mail (e a caixa de spam) para confirmar o cadastro. Se você já tinha conta com este e-mail, tente entrar direto."
       );
       setLoading(false);
     } catch (err) {
@@ -129,9 +132,23 @@ export default function CadastroPage() {
         {noticeMsg ? (
           <div
             role="status"
-            className="mt-4 rounded-lg border border-[#B9DEC8] bg-[var(--mastery-proficient-soft)] px-3 py-2.5 text-sm text-[var(--mastery-proficient)]"
+            className="mt-4 space-y-3 rounded-lg border border-[#B9DEC8] bg-[var(--mastery-proficient-soft)] px-3.5 py-3 text-sm text-[var(--mastery-proficient)]"
           >
-            {noticeMsg}
+            <p>{noticeMsg}</p>
+            {submittedEmail ? (
+              <ResendConfirmationButton
+                email={submittedEmail}
+                initialCooldownSec={60}
+              />
+            ) : null}
+            <div>
+              <Link
+                href="/login"
+                className="text-xs font-medium text-[var(--accent)] hover:underline"
+              >
+                Ir para o login
+              </Link>
+            </div>
           </div>
         ) : null}
 

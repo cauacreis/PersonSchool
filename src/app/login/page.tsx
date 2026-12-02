@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AlertCircle } from "lucide-react";
 import { BrandMark } from "@/components/layout/app-header";
+import { ResendConfirmationButton } from "@/components/auth/resend-confirmation-button";
 import { useFormValidationSync } from "@/components/ui/form-aria-sync";
 import { createClient } from "@/lib/supabase/client";
 
@@ -17,6 +18,7 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [unconfirmedEmail, setUnconfirmedEmail] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -38,6 +40,7 @@ export default function LoginPage() {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setErrorMsg(null);
+    setUnconfirmedEmail(null);
     setLoading(true);
 
     try {
@@ -48,7 +51,18 @@ export default function LoginPage() {
       });
 
       if (error) {
-        setErrorMsg("E-mail ou senha incorretos.");
+        const errorCode = (error as { code?: string }).code;
+        if (
+          errorCode === "email_not_confirmed" ||
+          /email not confirmed/i.test(error.message)
+        ) {
+          setUnconfirmedEmail(email.trim());
+          setErrorMsg(
+            "Seu e-mail ainda não foi confirmado. Abra o link enviado para sua caixa de entrada ou reenvie abaixo."
+          );
+        } else {
+          setErrorMsg("E-mail ou senha incorretos.");
+        }
         setLoading(false);
         return;
       }
@@ -87,12 +101,17 @@ export default function LoginPage() {
         </p>
 
         {errorMsg ? (
-          <div
-            role="alert"
-            className="mt-4 flex items-center gap-2 rounded-lg border border-[#E9BEBA] bg-[var(--mastery-critical-soft)] px-3 py-2.5 text-sm text-[var(--mastery-critical)]"
-          >
-            <AlertCircle className="h-4 w-4 shrink-0" strokeWidth={1.5} />
-            <span>{errorMsg}</span>
+          <div className="mt-4 space-y-3">
+            <div
+              role="alert"
+              className="flex items-center gap-2 rounded-lg border border-[#E9BEBA] bg-[var(--mastery-critical-soft)] px-3 py-2.5 text-sm text-[var(--mastery-critical)]"
+            >
+              <AlertCircle className="h-4 w-4 shrink-0" strokeWidth={1.5} />
+              <span>{errorMsg}</span>
+            </div>
+            {unconfirmedEmail ? (
+              <ResendConfirmationButton email={unconfirmedEmail} />
+            ) : null}
           </div>
         ) : null}
 
@@ -116,7 +135,10 @@ export default function LoginPage() {
               required
               autoComplete="email"
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              onChange={(e) => {
+                setEmail(e.target.value);
+                setUnconfirmedEmail(null);
+              }}
               aria-describedby="login-email-hint"
               data-error="login-email-error"
               className="ps-input mt-1.5"

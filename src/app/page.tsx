@@ -60,13 +60,13 @@ export default async function HomePage() {
   return (
     <div className="min-h-dvh bg-[var(--bg-page)]">
       <header className="border-b border-[var(--hairline)] bg-[var(--bg-card)]">
-        <div className="mx-auto flex h-16 max-w-[1280px] items-center justify-between gap-3 px-4 sm:gap-4 sm:px-6">
+        <div className="mx-auto flex h-16 max-w-[1280px] items-center justify-between gap-2 px-3 sm:gap-4 sm:px-6">
           <Link href="/" className="shrink-0">
             <BrandMark />
           </Link>
           <nav
             aria-label="Navegação principal"
-            className="flex items-center gap-3 sm:gap-6"
+            className="flex items-center gap-2.5 sm:gap-6"
           >
             <a
               href="#acesso-aluno"
@@ -84,7 +84,14 @@ export default async function HomePage() {
               href={isLoggedIn ? "/turmas/nova" : "/cadastro"}
               className="inline-flex h-10 shrink-0 items-center whitespace-nowrap rounded-lg bg-[var(--accent)] px-3 text-xs font-medium text-white transition-colors hover:bg-[var(--accent-hover)] sm:px-4 sm:text-sm"
             >
-              <span>{isLoggedIn ? "Nova turma" : "Montar turma"}</span>
+              {isLoggedIn ? (
+                <span>Nova turma</span>
+              ) : (
+                <>
+                  <span className="sm:hidden">Começar</span>
+                  <span className="hidden sm:inline">Montar turma</span>
+                </>
+              )}
             </Link>
           </nav>
         </div>

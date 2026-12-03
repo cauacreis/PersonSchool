@@ -64,6 +64,7 @@ describe("AI pedagogical Zod schemas", () => {
           correctOptionIndex: 99,
           expectedAnswer: "ignorado",
           rubric: null,
+          suggestedImageQuery: null,
           points: 999,
         },
       ],
@@ -77,6 +78,20 @@ describe("AI pedagogical Zod schemas", () => {
   it("validates detailed 5-block lesson plan", () => {
     const parsed = DetailedLessonPlanSchema.parse({
       objectives: ["Identificar coeficiente angular", "Resolver problemas"],
+      practicalFocus: "Experimento prático com medição de rampas.",
+      boardSummary: "Função afim: y = ax + b",
+      slideDeck: {
+        slideGenerationPrompt: "Crie 4 slides sobre função afim.",
+        slides: [
+          {
+            slideNumber: 1,
+            title: "Taxa de variação",
+            bulletPoints: ["Definição de a", "Exemplo prático"],
+            visualSuggestion: "Gráfico de reta crescente",
+          },
+        ],
+      },
+      siapSummary: "Aula expositiva dialogada e prática sobre função afim.",
       warmupRetrieval: {
         durationMin: 8,
         activity: "Quadro rápido sem consulta",
@@ -158,6 +173,7 @@ describe("AI pedagogical Zod schemas", () => {
           scorePct: 75,
           feedback: "Boa resolução",
           detectedMisconceptions: [],
+          improvementPoints: ["Explicar a unidade de medida no final"],
         },
       ],
     });

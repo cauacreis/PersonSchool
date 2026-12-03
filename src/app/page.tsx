@@ -15,13 +15,13 @@ const WORKFLOW_STEPS = [
     number: "02",
     title: "Correção automática com a sua palavra final",
     description:
-      "Questões objetivas e dissertativas são corrigidas por rubrica e viram um mapa claro dos tópicos críticos. Discordou de alguma nota? Você ajusta em um clique.",
+      "Questões objetivas e dissertativas são corrigidas com critérios claros e viram um painel simples dos tópicos que precisam de reforço. Discordou de alguma nota? Você ajusta em um clique.",
   },
   {
     number: "03",
     title: "Semestre, aulas e provas prontos para usar ou imprimir",
     description:
-      "O roadmap reforça onde a turma travou e enxuga o que ela já domina. Cada aula sai em 5 blocos estruturados, com exercícios, tarefas, revisões e versão A4 com gabarito.",
+      "O plano de aulas reforça onde a turma travou e acelera o que ela já domina. Cada aula traz sugestões práticas, texto para o quadro, roteiro de slides, registro para o SIAP e versão A4 com gabarito.",
   },
 ] as const;
 
@@ -44,7 +44,7 @@ const FAQ_ITEMS = [
   {
     question: "Minha escola usa prova no papel. Serve para mim?",
     answer:
-      "Sim. Qualquer avaliação, plano de aula ou roadmap pode ser impresso em A4 com um clique, separando a folha do aluno e a folha do professor com gabarito.",
+      "Sim. Qualquer avaliação ou plano de aula pode ser impresso em A4 com um clique, separando a folha do aluno e a folha do professor com gabarito.",
   },
 ] as const;
 
@@ -136,7 +136,7 @@ export default async function HomePage() {
               <div className="flex items-center justify-between gap-4 border-b border-[var(--hairline)] pb-4">
                 <div>
                   <p className="text-xs font-medium text-[var(--ink-muted)]">
-                    Mapa de Lacunas · Exemplo de turma
+                    Dificuldades da Turma · Exemplo
                   </p>
                   <p className="mt-0.5 text-base font-medium text-[var(--ink-primary)]">
                     Matemática · Funções e Modelagem (24 alunos)

@@ -38,37 +38,37 @@ export const ASSESSMENT_TYPE_LABELS: Record<AssessmentType, string> = {
 };
 
 export const LESSON_TYPE_LABELS: Record<LessonType, string> = {
-  leveling: "Nivelamento",
+  leveling: "Reforço inicial",
   core: "Aula regular",
-  review: "Revisão espaçada",
+  review: "Revisão",
   assessment: "Avaliação",
 };
 
 export const EMPHASIS_LABELS: Record<LessonEmphasis, string> = {
-  high: "Ênfase alta",
-  normal: "Ênfase padrão",
-  condensed: "Enxuta",
+  high: "Mais tempo",
+  normal: "Tempo padrão",
+  condensed: "Mais rápida",
 };
 
 export const LESSON_STATUS_LABELS: Record<LessonStatus, string> = {
-  planned: "No roteiro",
-  detailed: "Detalhada",
-  taught: "Ministrada",
+  planned: "Planejada",
+  detailed: "Aula pronta",
+  taught: "Já dada",
 };
 
 export const CLASS_STATUS_LABELS: Record<ClassStatus, string> = {
   draft: "Rascunho",
   diagnostic_open: "Diagnóstico aberto",
-  roadmap_ready: "Roadmap pronto",
+  roadmap_ready: "Plano de aulas pronto",
   active: "Em andamento",
   archived: "Arquivada",
 };
 
 export const MASTERY_BAND_LABELS: Record<MasteryBand | "unmeasured", string> = {
-  critical: "Lacuna crítica",
-  developing: "Em desenvolvimento",
-  proficient: "Consolidado",
-  unmeasured: "Sem medições",
+  critical: "Precisa de reforço",
+  developing: "Em evolução",
+  proficient: "Dominado",
+  unmeasured: "Sem respostas",
 };
 
 export function formatPct(value: number | null | undefined): string {

@@ -4,7 +4,6 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  AlertCircle,
   Check,
   Download,
   Plus,
@@ -16,6 +15,9 @@ import {
 import { SelectablePill } from "@/components/ui/mastery-margin";
 import { ModalDialog } from "@/components/ui/modal-dialog";
 import { QrCodeBox } from "@/components/ui/qr-code-box";
+import { FriendlyErrorAlert } from "@/components/ui/friendly-error-alert";
+import { QuestionImagePicker } from "@/components/ui/question-image-picker";
+import { fetchAiWithRetry } from "@/lib/ai/fetch-with-retry";
 import {
   ASSESSMENT_TYPE_LABELS,
   BLOOM_LABELS,
@@ -109,6 +111,9 @@ export function AssessmentsHub({
       .map((t) => t.topicId)
   );
   const [genPublish, setGenPublish] = useState(true);
+  const [genAllowRetakes, setGenAllowRetakes] = useState(true);
+  const [genAntiCheat, setGenAntiCheat] = useState(true);
+  const [genAvoidExisting, setGenAvoidExisting] = useState(true);
 
   // Active modals
   const [qrAssessment, setQrAssessment] = useState<AssessmentRecord | null>(
@@ -142,38 +147,42 @@ export function AssessmentsHub({
     e.preventDefault();
     setErrorMsg(null);
     setNoticeMsg(null);
-    setBusyMsg("Gerando avaliação direcionada às lacunas da turma...");
+    setBusyMsg("Gerando avaliação direcionada às dificuldades da turma...");
     try {
-      const res = await fetch(
-        `/api/classes/${classRecord.id}/assessments/generate`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            assessmentType: genType,
-            titleHint: genTitleHint.trim() || undefined,
-            questionCount: genCount,
-            unitId: genUnitId || null,
-            lessonId: genLessonId || null,
-            topicIds: genTopicIds,
-            publishImmediately: genPublish,
-          }),
-        }
-      );
-      const body = await res.json();
-      if (!res.ok) {
+      const { ok, data: body } = await fetchAiWithRetry<{
+        assessment?: AssessmentRecord;
+        questions?: AssessmentQuestionRecord[];
+      }>({
+        url: `/api/classes/${classRecord.id}/assessments/generate`,
+        body: {
+          assessmentType: genType,
+          titleHint: genTitleHint.trim() || undefined,
+          questionCount: genCount,
+          unitId: genUnitId || null,
+          lessonId: genLessonId || null,
+          topicIds: genTopicIds,
+          publishImmediately: genPublish,
+          allowRetakes: genType === "homework" ? genAllowRetakes : false,
+          maxAttempts: 3,
+          antiCheatEnabled: genAntiCheat,
+          avoidExistingQuestions: genAvoidExisting,
+        },
+        onRetryStatus: (attempt, max) =>
+          setBusyMsg(
+            `Servidores ocupados — tentando gerar novamente automaticamente (${attempt}/${max})...`
+          ),
+      });
+      if (!ok || !body.assessment) {
         setErrorMsg(body.error || "Não foi possível gerar a avaliação.");
         return;
       }
 
-      setAssessments((prev) => [...prev, body.assessment]);
+      setAssessments((prev) => [...prev, body.assessment!]);
       setQuestions((prev) => [...prev, ...(body.questions || [])]);
       setGenOpen(false);
       setGenTitleHint("");
       setNoticeMsg(`"${body.assessment.title}" criada.`);
       router.refresh();
-    } catch {
-      setErrorMsg("Erro ao gerar avaliação.");
     } finally {
       setBusyMsg(null);
     }
@@ -220,6 +229,9 @@ export function AssessmentsHub({
           title: editAssessment.title,
           instructions: editAssessment.instructions,
           allowStudentFeedback: editAssessment.allow_student_feedback,
+          allowRetakes: Boolean(editAssessment.allow_retakes),
+          maxAttempts: editAssessment.max_attempts ?? 3,
+          antiCheatEnabled: editAssessment.anti_cheat_enabled ?? true,
         }),
       });
       if (metaRes.ok) {
@@ -247,6 +259,8 @@ export function AssessmentsHub({
               correctOptionIndex: q.correct_option_index,
               expectedAnswer: q.expected_answer,
               rubric: q.rubric,
+              imageUrl: q.image_url ?? null,
+              imageCaption: q.image_caption ?? null,
               points: Number(q.points) || 1,
             })),
           }),
@@ -351,13 +365,7 @@ export function AssessmentsHub({
       </div>
 
       {errorMsg ? (
-        <div
-          role="alert"
-          className="flex items-center gap-2 rounded-xl border border-[#E9BEBA] bg-[var(--mastery-critical-soft)] px-4 py-3 text-sm text-[var(--mastery-critical)]"
-        >
-          <AlertCircle className="h-4 w-4 shrink-0" strokeWidth={1.5} />
-          <span>{errorMsg}</span>
-        </div>
+        <FriendlyErrorAlert message={errorMsg} />
       ) : null}
 
       {busyMsg || noticeMsg ? (
@@ -610,11 +618,30 @@ export function AssessmentsHub({
             </div>
           </div>
 
-          <SelectablePill
-            selected={genPublish}
-            label="Publicar imediatamente para os alunos responderem online"
-            onClick={() => setGenPublish((v) => !v)}
-          />
+          <div className="flex flex-wrap gap-2">
+            <SelectablePill
+              selected={genPublish}
+              label="Publicar imediatamente para os alunos responderem online"
+              onClick={() => setGenPublish((v) => !v)}
+            />
+            {genType === "homework" ? (
+              <SelectablePill
+                selected={genAllowRetakes}
+                label="Permitir 3 tentativas (gabarito só no final)"
+                onClick={() => setGenAllowRetakes((v) => !v)}
+              />
+            ) : null}
+            <SelectablePill
+              selected={genAntiCheat}
+              label="Modo anti-cola (embaralhar e bloquear copiar/colar)"
+              onClick={() => setGenAntiCheat((v) => !v)}
+            />
+            <SelectablePill
+              selected={genAvoidExisting}
+              label="Questões diferentes das já usadas"
+              onClick={() => setGenAvoidExisting((v) => !v)}
+            />
+          </div>
 
           <div className="flex justify-end gap-2 pt-2">
             <button
@@ -692,6 +719,32 @@ export function AssessmentsHub({
               />
             </div>
 
+            <div className="flex flex-wrap gap-2">
+              <SelectablePill
+                selected={Boolean(editAssessment.allow_retakes)}
+                label="Permitir 3 tentativas (gabarito só ao finalizar)"
+                onClick={() =>
+                  setEditAssessment({
+                    ...editAssessment,
+                    allow_retakes: !editAssessment.allow_retakes,
+                    max_attempts: 3,
+                  })
+                }
+              />
+              <SelectablePill
+                selected={editAssessment.anti_cheat_enabled ?? true}
+                label="Modo anti-cola"
+                onClick={() =>
+                  setEditAssessment({
+                    ...editAssessment,
+                    anti_cheat_enabled: !(
+                      editAssessment.anti_cheat_enabled ?? true
+                    ),
+                  })
+                }
+              />
+            </div>
+
             <div className="space-y-3">
               {editQuestions.map((q, idx) => (
                 <div
@@ -728,6 +781,25 @@ export function AssessmentsHub({
                     }
                     className="ps-input mt-2 text-sm"
                   />
+                  <div className="mt-2">
+                    <QuestionImagePicker
+                      imageUrl={q.image_url}
+                      imageCaption={q.image_caption}
+                      onChange={(patch) =>
+                        setEditQuestions((prev) =>
+                          prev.map((item) =>
+                            item.id === q.id
+                              ? {
+                                  ...item,
+                                  image_url: patch.imageUrl,
+                                  image_caption: patch.imageCaption,
+                                }
+                              : item
+                          )
+                        )
+                      }
+                    />
+                  </div>
                   {q.question_type === "multiple_choice" &&
                   Array.isArray(q.options) ? (
                     <div className="mt-2 space-y-1.5">

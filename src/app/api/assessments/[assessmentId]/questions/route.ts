@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { jsonError, requireTeacherApi } from "@/lib/api/http";
+import { isSafeImageUrl, normalizeSafeImageUrl } from "@/lib/security/images";
+import { isMissingColumnError } from "@/lib/supabase/schema-compat";
 
 const QuestionUpdateSchema = z.object({
   id: z.string().uuid().optional(),
@@ -30,6 +32,13 @@ const QuestionUpdateSchema = z.object({
     })
     .nullable()
     .optional(),
+  imageUrl: z
+    .string()
+    .max(2_000_000)
+    .refine((v) => isSafeImageUrl(v), "URL ou imagem inválida.")
+    .nullable()
+    .optional(),
+  imageCaption: z.string().trim().max(240).nullable().optional(),
   points: z.number().min(0.5).max(100).default(1),
 });
 
@@ -65,17 +74,20 @@ export async function PUT(
 
     const { data: existingRows } = await auth.supabase
       .from("assessment_questions")
-      .select("id")
+      .select("id, target_submission_id")
       .eq("assessment_id", assessmentId);
 
-    const existingIds = new Set((existingRows || []).map((r) => r.id));
+    const baselineRows = (existingRows || []).filter(
+      (r) => !("target_submission_id" in r) || !r.target_submission_id
+    );
+    const existingIds = new Set(baselineRows.map((r) => r.id));
     const keptIds = new Set<string>();
     const saved = [];
 
     for (let index = 0; index < parsed.data.questions.length; index++) {
       const q = parsed.data.questions[index];
       const isMcq = q.questionType === "multiple_choice";
-      const payload = {
+      const basePayload = {
         assessment_id: assessmentId,
         topic_id: q.topicId ?? null,
         order_index: index,
@@ -88,24 +100,49 @@ export async function PUT(
         rubric: !isMcq ? q.rubric ?? null : null,
         points: q.points,
       };
+      const extendedPayload = {
+        ...basePayload,
+        image_url: normalizeSafeImageUrl(q.imageUrl),
+        image_caption: q.imageCaption?.trim() || null,
+      };
 
       if (q.id && existingIds.has(q.id)) {
         keptIds.add(q.id);
-        const { data, error } = await auth.supabase
+        let { data, error } = await auth.supabase
           .from("assessment_questions")
-          .update(payload)
+          .update(extendedPayload)
           .eq("id", q.id)
           .eq("assessment_id", assessmentId)
           .select("*")
           .single();
+        if (error && isMissingColumnError(error)) {
+          const retry = await auth.supabase
+            .from("assessment_questions")
+            .update(basePayload)
+            .eq("id", q.id)
+            .eq("assessment_id", assessmentId)
+            .select("*")
+            .single();
+          data = retry.data;
+          error = retry.error;
+        }
         if (error) return jsonError(error.message, 500);
         saved.push(data);
       } else {
-        const { data, error } = await auth.supabase
+        let { data, error } = await auth.supabase
           .from("assessment_questions")
-          .insert(payload)
+          .insert(extendedPayload)
           .select("*")
           .single();
+        if (error && isMissingColumnError(error)) {
+          const retry = await auth.supabase
+            .from("assessment_questions")
+            .insert(basePayload)
+            .select("*")
+            .single();
+          data = retry.data;
+          error = retry.error;
+        }
         if (error) return jsonError(error.message, 500);
         saved.push(data);
       }

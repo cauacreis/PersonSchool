@@ -3,6 +3,7 @@ import { z } from "zod";
 import { loadClassWorkspaceData } from "@/lib/analytics/load-class-data";
 import { jsonError, requireTeacherApi } from "@/lib/api/http";
 import { sanitizePlainText } from "@/lib/security/sanitize";
+import { isMissingColumnError, omitKeys } from "@/lib/supabase/schema-compat";
 
 const UpdateClassSchema = z.object({
   title: z.string().trim().min(2).max(160).optional(),
@@ -12,6 +13,8 @@ const UpdateClassSchema = z.object({
   syllabusRaw: z.string().max(60000).optional(),
   totalLessons: z.number().int().min(1).max(120).optional(),
   lessonDurationMin: z.number().int().min(15).max(240).optional(),
+  lessonsPerWeek: z.number().int().min(1).max(20).optional(),
+  consecutiveLessons: z.number().int().min(1).max(6).optional(),
   status: z
     .enum(["draft", "diagnostic_open", "roadmap_ready", "active", "archived"])
     .optional(),
@@ -63,14 +66,33 @@ export async function PATCH(
       patch.total_lessons = parsed.data.totalLessons;
     if (parsed.data.lessonDurationMin !== undefined)
       patch.lesson_duration_min = parsed.data.lessonDurationMin;
+    if (parsed.data.lessonsPerWeek !== undefined)
+      patch.lessons_per_week = parsed.data.lessonsPerWeek;
+    if (parsed.data.consecutiveLessons !== undefined)
+      patch.consecutive_lessons = parsed.data.consecutiveLessons;
     if (parsed.data.status !== undefined) patch.status = parsed.data.status;
 
-    const { data, error } = await auth.supabase
+    let { data, error } = await auth.supabase
       .from("classes")
       .update(patch)
       .eq("id", classId)
       .select("*")
       .single();
+
+    if (error && isMissingColumnError(error)) {
+      const compatPatch = omitKeys(patch, [
+        "lessons_per_week",
+        "consecutive_lessons",
+      ]);
+      const retry = await auth.supabase
+        .from("classes")
+        .update(compatPatch)
+        .eq("id", classId)
+        .select("*")
+        .single();
+      data = retry.data;
+      error = retry.error;
+    }
 
     if (error || !data) {
       return jsonError("Não foi possível atualizar a turma.", 404);

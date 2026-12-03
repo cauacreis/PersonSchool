@@ -1,5 +1,6 @@
 import { notFound, redirect } from "next/navigation";
 import { PrintControls } from "@/components/print/print-controls";
+import { MathText } from "@/components/ui/math-text";
 import { getAuthenticatedTeacher } from "@/lib/supabase/server";
 import { ASSESSMENT_TYPE_LABELS } from "@/lib/utils";
 import type {
@@ -46,7 +47,9 @@ export default async function PrintAssessmentPage({
       .order("order_index", { ascending: true }),
   ]);
 
-  const questions = (questionsData || []) as AssessmentQuestionRecord[];
+  const questions = (
+    (questionsData || []) as AssessmentQuestionRecord[]
+  ).filter((q) => !q.target_submission_id);
 
   return (
     <div className="min-h-dvh bg-[var(--bg-page)]">
@@ -90,11 +93,29 @@ export default async function PrintAssessmentPage({
             <div key={q.id} className="print-avoid-break">
               <p className="text-sm font-medium leading-relaxed">
                 <span className="font-mono-num mr-1.5">{idx + 1}.</span>
-                {q.prompt}{" "}
+                <MathText text={q.prompt} />{" "}
                 <span className="font-mono-num text-xs font-normal text-[#666666]">
                   ({q.points} pt)
                 </span>
               </p>
+
+              {q.image_url ? (
+                <figure className="my-3">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={q.image_url}
+                    alt={q.image_caption || `Imagem da questão ${idx + 1}`}
+                    referrerPolicy="no-referrer"
+                    className="max-h-60 rounded border border-[#d4d4d4] object-contain"
+                  />
+                  {q.image_caption &&
+                  !q.image_caption.startsWith("Sugestão de imagem:") ? (
+                    <figcaption className="mt-1 text-[11px] text-[#555555]">
+                      {q.image_caption}
+                    </figcaption>
+                  ) : null}
+                </figure>
+              ) : null}
 
               {q.question_type === "multiple_choice" &&
               Array.isArray(q.options) ? (
@@ -113,7 +134,7 @@ export default async function PrintAssessmentPage({
                         <span className="font-mono-num mr-2">
                           ({String.fromCharCode(65 + oIdx)})
                         </span>
-                        {opt.label}
+                        <MathText text={opt.label} />
                         {mode === "teacher" && isCorrect
                           ? " [Correta]"
                           : ""}
@@ -132,17 +153,17 @@ export default async function PrintAssessmentPage({
                 <div className="mt-2 rounded border border-[#d4d4d4] bg-[#fafafa] p-3 text-xs space-y-1">
                   <p>
                     <strong>Resposta esperada: </strong>
-                    {q.expected_answer}
+                    <MathText text={q.expected_answer || ""} />
                   </p>
                   {q.rubric ? (
                     <>
                       <p>
-                        <strong>Excelente (85-100): </strong>
-                        {q.rubric.excellent}
+                        <strong>Critério completo (85-100): </strong>
+                        <MathText text={q.rubric.excellent} />
                       </p>
                       <p>
-                        <strong>Parcial (40-84): </strong>
-                        {q.rubric.partial}
+                        <strong>Critério parcial (40-84): </strong>
+                        <MathText text={q.rubric.partial} />
                       </p>
                     </>
                   ) : null}

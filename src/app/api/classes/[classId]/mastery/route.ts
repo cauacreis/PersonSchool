@@ -2,6 +2,11 @@ import { NextResponse } from "next/server";
 import { loadClassWorkspaceData } from "@/lib/analytics/load-class-data";
 import { jsonError, requireTeacherApi } from "@/lib/api/http";
 import { escapeCsvCell } from "@/lib/security/sanitize";
+import {
+  CATEGORY_LABELS,
+  EMPHASIS_LABELS,
+  MASTERY_BAND_LABELS,
+} from "@/lib/utils";
 
 export async function GET(
   request: Request,
@@ -24,41 +29,41 @@ export async function GET(
       "Categoria",
       "BNCC",
       "Média (%)",
-      "Faixa",
+      "Situação",
       "Críticos",
       "Em desenvolvimento",
       "Consolidados",
-      "Amostra",
-      "Ênfase recomendada",
-      "Equívocos frequentes",
+      "Amostra (alunos)",
+      "Prioridade no plano",
+      "Dificuldades frequentes",
     ]
       .map(escapeCsvCell)
-      .join(",");
+      .join(";");
 
     const rows = workspace.mastery.topicMasteries.map((t) =>
       [
         t.title,
-        t.category,
+        CATEGORY_LABELS[t.category] || t.category,
         t.bnccCode || "",
-        t.averagePct !== null ? t.averagePct : "",
-        t.band,
+        t.averagePct !== null ? `${Math.round(t.averagePct)}%` : "",
+        MASTERY_BAND_LABELS[t.band] || t.band,
         t.criticalCount,
         t.developingCount,
         t.proficientCount,
         t.sampleSize,
-        t.recommendedEmphasis,
+        EMPHASIS_LABELS[t.recommendedEmphasis] || t.recommendedEmphasis,
         t.topMisconceptions.map((m) => `${m.text} (${m.count}x)`).join(" | "),
       ]
         .map(escapeCsvCell)
-        .join(",")
+        .join(";")
     );
 
-    const csvContent = "\uFEFF" + [header, ...rows].join("\n");
+    const csvContent = "\uFEFF" + [header, ...rows].join("\r\n");
     return new NextResponse(csvContent, {
       status: 200,
       headers: {
         "Content-Type": "text/csv; charset=utf-8",
-        "Content-Disposition": `attachment; filename="mapa-lacunas-${classId.slice(0, 8)}.csv"`,
+        "Content-Disposition": `attachment; filename="dificuldades-turma-${classId.slice(0, 8)}.csv"`,
       },
     });
   }

@@ -3,7 +3,6 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import {
-  AlertCircle,
   ArrowDown,
   ArrowLeft,
   ArrowRight,
@@ -15,6 +14,9 @@ import {
 } from "lucide-react";
 import { SelectablePill } from "@/components/ui/mastery-margin";
 import { QrCodeBox } from "@/components/ui/qr-code-box";
+import { MathText } from "@/components/ui/math-text";
+import { FriendlyErrorAlert } from "@/components/ui/friendly-error-alert";
+import { fetchAiWithRetry } from "@/lib/ai/fetch-with-retry";
 import { BLOOM_LABELS, CATEGORY_LABELS } from "@/lib/utils";
 import type {
   AssessmentQuestionRecord,
@@ -52,6 +54,8 @@ export function NewClassWizard() {
   const [bnccEnabled, setBnccEnabled] = useState(false);
   const [totalLessons, setTotalLessons] = useState(16);
   const [lessonDurationMin, setLessonDurationMin] = useState(50);
+  const [lessonsPerWeek, setLessonsPerWeek] = useState(2);
+  const [consecutiveLessons, setConsecutiveLessons] = useState(1);
   const [syllabusText, setSyllabusText] = useState("");
   const [sourceFilename, setSourceFilename] = useState<string | null>(null);
   const [extractingFile, setExtractingFile] = useState(false);
@@ -120,49 +124,47 @@ export function NewClassWizard() {
 
     setBusyMessage("Analisando ementa e identificando pré-requisitos...");
     try {
-      const res = await fetch("/api/syllabus/extract", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      const { ok, data: body } = await fetchAiWithRetry<{
+        suggestedTitle?: string;
+        topics?: {
+          title: string;
+          description: string;
+          category: TopicCategory;
+          bnccCode: string | null;
+          targetBloom: BloomLevel;
+        }[];
+      }>({
+        url: "/api/syllabus/extract",
+        body: {
           mode: "extract_topics",
           subject: subject.trim(),
           educationLevel: educationLevel.trim() || null,
           bnccEnabled,
           totalLessons,
           syllabusText: syllabusText.trim(),
-        }),
+        },
+        onRetryStatus: (attempt, max) =>
+          setBusyMessage(
+            `Servidor ocupado — tentando novamente automaticamente (${attempt}/${max})...`
+          ),
       });
-      const body = await res.json();
-      if (!res.ok) {
+      if (!ok) {
         setErrorMsg(body.error || "Não foi possível extrair os tópicos.");
         return;
       }
 
       setClassTitle(body.suggestedTitle || `${subject.trim()} — Turma`);
       setTopics(
-        (body.topics || []).map(
-          (
-            t: {
-              title: string;
-              description: string;
-              category: TopicCategory;
-              bnccCode: string | null;
-              targetBloom: BloomLevel;
-            },
-            idx: number
-          ) => ({
-            localId: `${Date.now()}-${idx}`,
-            title: t.title,
-            description: t.description,
-            category: t.category,
-            bnccCode: t.bnccCode,
-            targetBloom: t.targetBloom,
-          })
-        )
+        (body.topics || []).map((t, idx) => ({
+          localId: `${Date.now()}-${idx}`,
+          title: t.title,
+          description: t.description,
+          category: t.category,
+          bnccCode: t.bnccCode,
+          targetBloom: t.targetBloom,
+        }))
       );
       setStep(2);
-    } catch {
-      setErrorMsg("Falha de comunicação ao extrair tópicos.");
     } finally {
       setBusyMessage(null);
     }
@@ -228,6 +230,8 @@ export function NewClassWizard() {
           sourceFilename,
           totalLessons,
           lessonDurationMin,
+          lessonsPerWeek,
+          consecutiveLessons,
           topics: topics.map((t) => ({
             title: t.title.trim() || "Tópico",
             description: t.description.trim(),
@@ -247,19 +251,23 @@ export function NewClassWizard() {
       const newClassId = classBody.classRecord.id as string;
       setCreatedClassId(newClassId);
 
-      const diagRes = await fetch(
-        `/api/classes/${newClassId}/diagnostic/generate`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            questionCount: diagnosticCount,
-            publishImmediately: true,
-          }),
-        }
-      );
-      const diagBody = await diagRes.json();
-      if (!diagRes.ok) {
+      const { ok: diagOk, data: diagBody } = await fetchAiWithRetry<{
+        assessment?: AssessmentRecord;
+        questions?: AssessmentQuestionRecord[];
+      }>({
+        url: `/api/classes/${newClassId}/diagnostic/generate`,
+        body: {
+          questionCount: diagnosticCount,
+          publishImmediately: true,
+          twoStageDiagnostic: true,
+          antiCheatEnabled: true,
+        },
+        onRetryStatus: (attempt, max) =>
+          setBusyMessage(
+            `Servidor ocupado — gerando diagnóstico novamente automaticamente (${attempt}/${max})...`
+          ),
+      });
+      if (!diagOk || !diagBody.assessment) {
         setErrorMsg(
           diagBody.error ||
             "Turma criada, mas houve erro ao gerar o diagnóstico. Você pode gerar dentro da turma."
@@ -335,12 +343,8 @@ export function NewClassWizard() {
       </div>
 
       {errorMsg ? (
-        <div
-          role="alert"
-          className="mt-6 flex items-center gap-2 rounded-xl border border-[#E9BEBA] bg-[var(--mastery-critical-soft)] px-4 py-3 text-sm text-[var(--mastery-critical)]"
-        >
-          <AlertCircle className="h-4 w-4 shrink-0" strokeWidth={1.5} />
-          <span>{errorMsg}</span>
+        <div className="mt-6">
+          <FriendlyErrorAlert message={errorMsg} />
         </div>
       ) : null}
 
@@ -437,6 +441,50 @@ export function NewClassWizard() {
                 onChange={(e) =>
                   setLessonDurationMin(
                     Math.max(15, Math.min(240, Number(e.target.value) || 50))
+                  )
+                }
+                className="ps-input mt-1.5 font-mono-num"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="wiz-per-week"
+                className="block text-sm font-medium text-[var(--ink-primary)]"
+              >
+                Aulas por semana nesta turma
+              </label>
+              <input
+                id="wiz-per-week"
+                type="number"
+                min={1}
+                max={20}
+                value={lessonsPerWeek}
+                onChange={(e) =>
+                  setLessonsPerWeek(
+                    Math.max(1, Math.min(20, Number(e.target.value) || 2))
+                  )
+                }
+                className="ps-input mt-1.5 font-mono-num"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="wiz-consecutive"
+                className="block text-sm font-medium text-[var(--ink-primary)]"
+              >
+                Aulas seguidas por encontro (geminadas)
+              </label>
+              <input
+                id="wiz-consecutive"
+                type="number"
+                min={1}
+                max={6}
+                value={consecutiveLessons}
+                onChange={(e) =>
+                  setConsecutiveLessons(
+                    Math.max(1, Math.min(6, Number(e.target.value) || 1))
                   )
                 }
                 className="ps-input mt-1.5 font-mono-num"
@@ -724,7 +772,7 @@ export function NewClassWizard() {
                   {assessment.title}
                 </h2>
                 <p className="mt-1 text-sm text-[var(--ink-secondary)]">
-                  Compartilhe o link ou QR Code com a sala. Conforme os alunos responderem, o Mapa de Lacunas será atualizado.
+                  Compartilhe o link ou QR Code com a sala. Conforme os alunos responderem, o painel de dificuldades da turma será atualizado.
                 </p>
               </div>
               <SelectablePill
@@ -788,7 +836,7 @@ export function NewClassWizard() {
                       <span>Bloom: {BLOOM_LABELS[q.bloom_level]}</span>
                     </div>
                     <p className="mt-2 text-sm font-medium text-[var(--ink-primary)]">
-                      {q.prompt}
+                      <MathText text={q.prompt} />
                     </p>
                   </div>
                 ))}
@@ -796,7 +844,7 @@ export function NewClassWizard() {
             ) : (
               <div className="mt-4 rounded-xl border border-[var(--hairline)] bg-[var(--bg-page)] p-6">
                 <p className="text-xs text-[var(--ink-muted)]">
-                  Prévia exata da tela do aluno (sem gabarito ou rubrica)
+                  Prévia exata da tela do aluno (sem gabarito ou critérios de correção)
                 </p>
                 <h3 className="mt-2 font-editorial text-xl text-[var(--ink-primary)]">
                   {assessment.title}
@@ -811,7 +859,7 @@ export function NewClassWizard() {
                       className="rounded-xl border border-[var(--hairline)] bg-[var(--bg-surface)] p-4"
                     >
                       <p className="text-sm font-medium text-[var(--ink-primary)]">
-                        {idx + 1}. {q.prompt}
+                        {idx + 1}. <MathText text={q.prompt} />
                       </p>
                       {q.question_type === "multiple_choice" &&
                       Array.isArray(q.options) ? (
@@ -821,7 +869,8 @@ export function NewClassWizard() {
                               key={optIdx}
                               className="rounded-lg border border-[var(--hairline)] bg-[var(--bg-card)] px-3 py-2 text-sm text-[var(--ink-secondary)]"
                             >
-                              {String.fromCharCode(65 + optIdx)}) {opt.label}
+                              {String.fromCharCode(65 + optIdx)}){" "}
+                              <MathText text={opt.label} />
                             </div>
                           ))}
                         </div>

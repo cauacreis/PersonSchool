@@ -4,7 +4,6 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  AlertCircle,
   Check,
   Plus,
   Printer,
@@ -16,6 +15,10 @@ import { MasteryBadge, SelectablePill } from "@/components/ui/mastery-margin";
 import { ModalDialog } from "@/components/ui/modal-dialog";
 import { QrCodeBox } from "@/components/ui/qr-code-box";
 import { ResponsiveTable } from "@/components/ui/responsive-table";
+import { MathText } from "@/components/ui/math-text";
+import { FriendlyErrorAlert } from "@/components/ui/friendly-error-alert";
+import { QuestionImagePicker } from "@/components/ui/question-image-picker";
+import { fetchAiWithRetry } from "@/lib/ai/fetch-with-retry";
 import { classifyMasteryBand } from "@/lib/analytics/mastery";
 import { BLOOM_LABELS, formatDateBR, formatPct } from "@/lib/utils";
 import type {
@@ -62,6 +65,12 @@ export function DiagnosticWorkspace({
   const [allowFeedback, setAllowFeedback] = useState(
     initialDiagnostic?.allow_student_feedback ?? true
   );
+  const [twoStageDiagnostic, setTwoStageDiagnostic] = useState(
+    initialDiagnostic?.two_stage_diagnostic ?? true
+  );
+  const [antiCheatEnabled, setAntiCheatEnabled] = useState(
+    initialDiagnostic?.anti_cheat_enabled ?? true
+  );
 
   const [busyMsg, setBusyMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -85,16 +94,23 @@ export function DiagnosticWorkspace({
     setNoticeMsg(null);
     setBusyMsg("Gerando questionário diagnóstico com base na ementa...");
     try {
-      const res = await fetch(
-        `/api/classes/${classRecord.id}/diagnostic/generate`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ questionCount, publishImmediately: true }),
-        }
-      );
-      const body = await res.json();
-      if (!res.ok) {
+      const { ok, data: body } = await fetchAiWithRetry<{
+        assessment?: AssessmentRecord;
+        questions?: AssessmentQuestionRecord[];
+      }>({
+        url: `/api/classes/${classRecord.id}/diagnostic/generate`,
+        body: {
+          questionCount,
+          publishImmediately: true,
+          twoStageDiagnostic,
+          antiCheatEnabled,
+        },
+        onRetryStatus: (attempt, max) =>
+          setBusyMsg(
+            `Servidores ocupados — tentando gerar novamente automaticamente (${attempt}/${max})...`
+          ),
+      });
+      if (!ok || !body.assessment) {
         setErrorMsg(body.error || "Não foi possível gerar o diagnóstico.");
         return;
       }
@@ -102,11 +118,11 @@ export function DiagnosticWorkspace({
       setTitle(body.assessment.title);
       setInstructions(body.assessment.instructions);
       setAllowFeedback(body.assessment.allow_student_feedback);
+      setTwoStageDiagnostic(Boolean(body.assessment.two_stage_diagnostic));
+      setAntiCheatEnabled(body.assessment.anti_cheat_enabled ?? true);
       setQuestions(body.questions || []);
       setNoticeMsg("Diagnóstico gerado e aberto para os alunos.");
       router.refresh();
-    } catch {
-      setErrorMsg("Erro ao conectar com o servidor.");
     } finally {
       setBusyMsg(null);
     }
@@ -151,6 +167,8 @@ export function DiagnosticWorkspace({
           title,
           instructions,
           allowStudentFeedback: allowFeedback,
+          twoStageDiagnostic,
+          antiCheatEnabled,
         }),
       });
       if (!metaRes.ok) {
@@ -175,6 +193,8 @@ export function DiagnosticWorkspace({
             correctOptionIndex: q.correct_option_index,
             expectedAnswer: q.expected_answer,
             rubric: q.rubric,
+            imageUrl: q.image_url ?? null,
+            imageCaption: q.image_caption ?? null,
             points: Number(q.points) || 1,
           })),
         }),
@@ -362,14 +382,30 @@ export function DiagnosticWorkspace({
           Gerar questionário diagnóstico inicial
         </h2>
         <p className="mt-2 max-w-2xl text-sm text-[var(--ink-secondary)]">
-          Esta turma ainda não possui avaliação diagnóstica. Gere questões objetivas e dissertativas cobrindo os pré-requisitos e tópicos centrais para mapear o nível da sala antes de montar o roadmap.
+          Esta turma ainda não possui avaliação diagnóstica. Gere questões objetivas e dissertativas para mapear o nível da sala antes de montar o plano de aulas.
         </p>
 
         {errorMsg ? (
-          <div className="mt-4 rounded-lg bg-[var(--mastery-critical-soft)] px-4 py-3 text-sm text-[var(--mastery-critical)]">
-            {errorMsg}
+          <div className="mt-4">
+            <FriendlyErrorAlert
+              message={errorMsg}
+              onRetry={handleGenerateDiagnostic}
+            />
           </div>
         ) : null}
+
+        <div className="mt-4 flex flex-wrap gap-2">
+          <SelectablePill
+            selected={twoStageDiagnostic}
+            label="Diagnóstico em 2 etapas (1ª padrão + 2ª individual para evitar cola)"
+            onClick={() => setTwoStageDiagnostic((v) => !v)}
+          />
+          <SelectablePill
+            selected={antiCheatEnabled}
+            label="Modo anti-cola (embaralhar e bloquear copiar/colar)"
+            onClick={() => setAntiCheatEnabled((v) => !v)}
+          />
+        </div>
 
         <div className="mt-6 flex flex-wrap items-end gap-4">
           <div>
@@ -416,13 +452,7 @@ export function DiagnosticWorkspace({
   return (
     <div className="space-y-6">
       {errorMsg ? (
-        <div
-          role="alert"
-          className="flex items-center gap-2 rounded-xl border border-[#E9BEBA] bg-[var(--mastery-critical-soft)] px-4 py-3 text-sm text-[var(--mastery-critical)]"
-        >
-          <AlertCircle className="h-4 w-4 shrink-0" strokeWidth={1.5} />
-          <span>{errorMsg}</span>
-        </div>
+        <FriendlyErrorAlert message={errorMsg} />
       ) : null}
 
       {noticeMsg || busyMsg ? (
@@ -468,7 +498,7 @@ export function DiagnosticWorkspace({
               href={`/turmas/${classRecord.id}/lacunas`}
               className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 text-sm font-medium text-white hover:bg-[var(--accent-hover)]"
             >
-              <span>Ver Mapa de Lacunas</span>
+              <span>Ver Dificuldades da Turma</span>
             </Link>
           </div>
         </div>
@@ -564,11 +594,21 @@ export function DiagnosticWorkspace({
                   className="ps-input mt-1"
                 />
               </div>
-              <div className="flex items-end">
+              <div className="flex flex-wrap items-end gap-2">
                 <SelectablePill
                   selected={allowFeedback}
                   label="Mostrar nota ao aluno após envio"
                   onClick={() => setAllowFeedback((v) => !v)}
+                />
+                <SelectablePill
+                  selected={twoStageDiagnostic}
+                  label="2 etapas (2ª individual)"
+                  onClick={() => setTwoStageDiagnostic((v) => !v)}
+                />
+                <SelectablePill
+                  selected={antiCheatEnabled}
+                  label="Anti-cola"
+                  onClick={() => setAntiCheatEnabled((v) => !v)}
                 />
               </div>
               <div className="md:col-span-2">
@@ -670,6 +710,19 @@ export function DiagnosticWorkspace({
                     }
                     className="ps-input mt-3 text-sm"
                   />
+
+                  <div className="mt-3">
+                    <QuestionImagePicker
+                      imageUrl={q.image_url}
+                      imageCaption={q.image_caption}
+                      onChange={(patch) =>
+                        updateQuestion(q.id, {
+                          image_url: patch.imageUrl,
+                          image_caption: patch.imageCaption,
+                        })
+                      }
+                    />
+                  </div>
 
                   {q.question_type === "multiple_choice" &&
                   Array.isArray(q.options) ? (
@@ -810,8 +863,19 @@ export function DiagnosticWorkspace({
                   className="rounded-xl border border-[var(--hairline)] bg-[var(--bg-surface)] p-4"
                 >
                   <p className="text-sm font-medium text-[var(--ink-primary)]">
-                    {idx + 1}. {q.prompt}
+                    {idx + 1}. <MathText text={q.prompt} />
                   </p>
+                  {q.image_url ? (
+                    <div className="mt-2">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={q.image_url}
+                        alt={q.image_caption || `Imagem da questão ${idx + 1}`}
+                        referrerPolicy="no-referrer"
+                        className="max-h-56 rounded-lg border border-[var(--hairline)] object-contain"
+                      />
+                    </div>
+                  ) : null}
                   {q.question_type === "multiple_choice" &&
                   Array.isArray(q.options) ? (
                     <div className="mt-3 space-y-2">
@@ -820,7 +884,8 @@ export function DiagnosticWorkspace({
                           key={oIdx}
                           className="rounded-lg border border-[var(--hairline)] bg-[var(--bg-card)] px-3 py-2 text-sm text-[var(--ink-secondary)]"
                         >
-                          {String.fromCharCode(65 + oIdx)}) {opt.label}
+                          {String.fromCharCode(65 + oIdx)}){" "}
+                          <MathText text={opt.label} />
                         </div>
                       ))}
                     </div>
@@ -861,6 +926,13 @@ export function DiagnosticWorkspace({
                         {student?.external_identifier ? (
                           <div className="text-xs font-normal text-[var(--ink-muted)]">
                             {student.external_identifier}
+                          </div>
+                        ) : null}
+                        {(sub.tab_switch_count ?? 0) > 0 ||
+                        (sub.paste_attempt_count ?? 0) > 0 ? (
+                          <div className="mt-0.5 text-[11px] font-normal text-[var(--mastery-developing)]">
+                            Alertas: {sub.tab_switch_count ?? 0} troca(s) de aba ·{" "}
+                            {sub.paste_attempt_count ?? 0} tentativa(s) de colar
                           </div>
                         ) : null}
                       </th>
@@ -979,7 +1051,7 @@ export function DiagnosticWorkspace({
                     </span>
                   </div>
                   <p className="mt-1.5 text-sm font-medium text-[var(--ink-primary)]">
-                    {q.prompt}
+                    <MathText text={q.prompt} />
                   </p>
 
                   {q.question_type === "multiple_choice" ? (

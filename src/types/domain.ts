@@ -47,6 +47,8 @@ export interface ClassRecord {
   source_filename: string | null;
   total_lessons: number;
   lesson_duration_min: number;
+  lessons_per_week?: number;
+  consecutive_lessons?: number;
   status: ClassStatus;
   created_at: string;
   updated_at: string;
@@ -89,8 +91,22 @@ export interface PracticeActivity {
   difficulty: "base" | "intermediario" | "desafio";
 }
 
+export interface SlideOutlineItem {
+  slideNumber: number;
+  title: string;
+  bulletPoints: string[];
+  visualSuggestion: string;
+}
+
 export interface LessonPlanContent {
   objectives: string[];
+  practicalFocus?: string;
+  boardSummary?: string;
+  slideDeck?: {
+    slideGenerationPrompt: string;
+    slides: SlideOutlineItem[];
+  };
+  siapSummary?: string;
   warmupRetrieval: {
     durationMin: number;
     activity: string;
@@ -146,6 +162,10 @@ export interface AssessmentRecord {
   share_code: string;
   is_published: boolean;
   allow_student_feedback: boolean;
+  allow_retakes?: boolean;
+  max_attempts?: number;
+  two_stage_diagnostic?: boolean;
+  anti_cheat_enabled?: boolean;
   status: AssessmentStatus;
   created_at: string;
   updated_at: string;
@@ -176,6 +196,10 @@ export interface AssessmentQuestionRecord {
   expected_answer: string | null;
   rubric: QuestionRubric | null;
   points: number;
+  image_url?: string | null;
+  image_caption?: string | null;
+  stage?: 1 | 2;
+  target_submission_id?: string | null;
   created_at: string;
 }
 
@@ -197,6 +221,15 @@ export interface SubmissionRecord {
   started_at: string;
   submitted_at: string | null;
   graded_at: string | null;
+  client_ip_hash?: string | null;
+  student_name_normalized?: string | null;
+  attempt_number?: number;
+  finalized_by_student?: boolean;
+  current_stage?: 1 | 2;
+  stage1_completed_at?: string | null;
+  tab_switch_count?: number;
+  paste_attempt_count?: number;
+  improvement_summary?: string | null;
 }
 
 export interface SubmissionAnswerRecord {
@@ -209,6 +242,7 @@ export interface SubmissionAnswerRecord {
   mastery_band: MasteryBand | null;
   ai_feedback: string | null;
   detected_misconceptions: string[];
+  improvement_points?: string[];
   teacher_override_score: number | null;
   teacher_override_note: string | null;
   updated_at: string;
@@ -269,4 +303,7 @@ export interface PublicQuestionPayload {
   options: { label: string }[] | null;
   points: number;
   topicTitle: string | null;
+  imageUrl?: string | null;
+  imageCaption?: string | null;
+  stage?: 1 | 2;
 }

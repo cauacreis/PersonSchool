@@ -11,6 +11,8 @@ const SaveAnswerSchema = z.object({
   questionId: z.string().uuid(),
   selectedOptionIndex: z.number().int().min(0).max(5).nullable().optional(),
   writtenAnswer: z.string().max(15000).nullable().optional(),
+  tabSwitchCount: z.number().int().min(0).max(500).optional(),
+  pasteAttemptCount: z.number().int().min(0).max(500).optional(),
 });
 
 export async function PUT(
@@ -94,6 +96,23 @@ export async function PUT(
 
     if (upsertError) {
       return jsonError("Erro ao salvar resposta.", 500);
+    }
+
+    if (
+      parsed.data.tabSwitchCount !== undefined ||
+      parsed.data.pasteAttemptCount !== undefined
+    ) {
+      const telemetryPatch: Record<string, number> = {};
+      if (parsed.data.tabSwitchCount !== undefined) {
+        telemetryPatch.tab_switch_count = parsed.data.tabSwitchCount;
+      }
+      if (parsed.data.pasteAttemptCount !== undefined) {
+        telemetryPatch.paste_attempt_count = parsed.data.pasteAttemptCount;
+      }
+      await admin
+        .from("submissions")
+        .update(telemetryPatch)
+        .eq("id", submissionId);
     }
 
     return NextResponse.json({ saved: true });

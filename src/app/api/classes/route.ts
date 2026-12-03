@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { jsonError, requireTeacherApi } from "@/lib/api/http";
 import { sanitizePlainText } from "@/lib/security/sanitize";
+import { isMissingColumnError } from "@/lib/supabase/schema-compat";
 
 const TopicInputSchema = z.object({
   title: z.string().trim().min(2).max(200),
@@ -22,6 +23,8 @@ const CreateClassSchema = z.object({
   sourceFilename: z.string().max(255).nullable().optional(),
   totalLessons: z.number().int().min(1).max(120).default(16),
   lessonDurationMin: z.number().int().min(15).max(240).default(50),
+  lessonsPerWeek: z.number().int().min(1).max(20).default(2),
+  consecutiveLessons: z.number().int().min(1).max(6).default(1),
   topics: z.array(TopicInputSchema).min(1).max(40),
 });
 
@@ -57,22 +60,38 @@ export async function POST(request: Request) {
 
     const input = parsed.data;
 
-    const { data: createdClass, error: classError } = await auth.supabase
+    const baseClassRow = {
+      teacher_id: auth.user.id,
+      title: input.title,
+      subject: input.subject,
+      education_level: input.educationLevel || null,
+      bncc_enabled: input.bnccEnabled,
+      syllabus_raw: sanitizePlainText(input.syllabusRaw, 60000),
+      source_filename: input.sourceFilename || null,
+      total_lessons: input.totalLessons,
+      lesson_duration_min: input.lessonDurationMin,
+      status: "draft",
+    };
+
+    let { data: createdClass, error: classError } = await auth.supabase
       .from("classes")
       .insert({
-        teacher_id: auth.user.id,
-        title: input.title,
-        subject: input.subject,
-        education_level: input.educationLevel || null,
-        bncc_enabled: input.bnccEnabled,
-        syllabus_raw: sanitizePlainText(input.syllabusRaw, 60000),
-        source_filename: input.sourceFilename || null,
-        total_lessons: input.totalLessons,
-        lesson_duration_min: input.lessonDurationMin,
-        status: "draft",
+        ...baseClassRow,
+        lessons_per_week: input.lessonsPerWeek,
+        consecutive_lessons: input.consecutiveLessons,
       })
       .select("*")
       .single();
+
+    if (classError && isMissingColumnError(classError)) {
+      const retry = await auth.supabase
+        .from("classes")
+        .insert(baseClassRow)
+        .select("*")
+        .single();
+      createdClass = retry.data;
+      classError = retry.error;
+    }
 
     if (classError || !createdClass) {
       return jsonError(

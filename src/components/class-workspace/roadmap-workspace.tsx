@@ -13,10 +13,12 @@ import {
   Layers,
   Plus,
   Printer,
+  RotateCcw,
   Save,
   Trash2,
 } from "lucide-react";
 import { SelectablePill } from "@/components/ui/mastery-margin";
+import { ModalDialog } from "@/components/ui/modal-dialog";
 import { FriendlyErrorAlert } from "@/components/ui/friendly-error-alert";
 import { MathText } from "@/components/ui/math-text";
 import { fetchAiWithRetry } from "@/lib/ai/fetch-with-retry";
@@ -188,6 +190,14 @@ export function RoadmapWorkspace({
 
   const [roadmapRefineInput, setRoadmapRefineInput] = useState("");
   const [lessonRefineInput, setLessonRefineInput] = useState("");
+  const [deleteLessonTarget, setDeleteLessonTarget] =
+    useState<LessonRecord | null>(null);
+  const [deleteUnitTarget, setDeleteUnitTarget] =
+    useState<RoadmapUnitRecord | null>(null);
+  const [clearPlanTarget, setClearPlanTarget] = useState<LessonRecord | null>(
+    null
+  );
+  const [clearRoadmapOpen, setClearRoadmapOpen] = useState(false);
 
   async function copyToClipboard(key: string, text: string) {
     try {
@@ -206,6 +216,7 @@ export function RoadmapWorkspace({
     label: string;
   } | null>(null);
   const cancelBatchRef = useRef(false);
+  const focusUnitTitleRef = useRef<string | null>(null);
 
   const topicMap = new Map(topics.map((t) => [t.id, t]));
   const topicMasteryMap = new Map(
@@ -346,13 +357,149 @@ export function RoadmapWorkspace({
     void handleSaveStructure(units, nextLessons);
   }
 
-  function handleDeleteLesson(lessonId: string) {
-    const nextLessons = lessons.filter((l) => l.id !== lessonId);
+  async function handleConfirmDeleteLesson() {
+    if (!deleteLessonTarget) return;
+    const lessonId = deleteLessonTarget.id;
+    const nextLessons = lessons
+      .filter((l) => l.id !== lessonId)
+      .map((l, i) => ({ ...l, lesson_number: i + 1 }));
     setLessons(nextLessons);
     if (selectedLessonId === lessonId) {
       setSelectedLessonId(nextLessons[0]?.id ?? null);
     }
-    void handleSaveStructure(units, nextLessons);
+    setDeleteLessonTarget(null);
+    await handleSaveStructure(units, nextLessons);
+  }
+
+  async function handleDuplicateLesson(source: LessonRecord) {
+    const newId = crypto.randomUUID();
+    const copy: LessonRecord = {
+      ...source,
+      id: newId,
+      title: `${source.title} (cópia)`,
+      status: source.plan_content ? "detailed" : "planned",
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    };
+    const idx = lessons.findIndex((l) => l.id === source.id);
+    const nextList = [...lessons];
+    nextList.splice(idx + 1, 0, copy);
+    const renumbered = nextList.map((l, i) => ({ ...l, lesson_number: i + 1 }));
+    setLessons(renumbered);
+    setSelectedLessonId(newId);
+    await handleSaveStructure(units, renumbered);
+
+    if (source.plan_content) {
+      const res = await fetch(`/api/lessons/${newId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          status: "detailed",
+          teacherNotes: source.teacher_notes,
+          planContent: source.plan_content,
+        }),
+      });
+      if (res.ok) {
+        const body = await res.json().catch(() => ({}));
+        if (body.lesson) {
+          setLessons((prev) =>
+            prev.map((l) => (l.id === newId ? body.lesson : l))
+          );
+        }
+      }
+    }
+  }
+
+  async function handleConfirmClearLessonPlan() {
+    if (!clearPlanTarget) return;
+    setBusyMsg("Limpando plano da aula...");
+    setErrorMsg(null);
+    try {
+      const res = await fetch(`/api/lessons/${clearPlanTarget.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          planContent: null,
+          status: "planned",
+        }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok || !body.lesson) {
+        setErrorMsg(body.error || "Não foi possível limpar o plano da aula.");
+        return;
+      }
+      setLessons((prev) =>
+        prev.map((l) => (l.id === clearPlanTarget.id ? body.lesson : l))
+      );
+      setClearPlanTarget(null);
+      setNoticeMsg("Conteúdo da aula limpo. Agora você pode regerar do zero.");
+      router.refresh();
+    } finally {
+      setBusyMsg(null);
+    }
+  }
+
+  async function handleAddUnit() {
+    const now = new Date().toISOString();
+    const newUnit: RoadmapUnitRecord = {
+      id: crypto.randomUUID(),
+      class_id: classRecord.id,
+      title: `Unidade ${units.length + 1}`,
+      essential_question: "",
+      enduring_understanding: "",
+      order_index: units.length,
+      created_at: now,
+      updated_at: now,
+    };
+    const nextUnits = [...units, newUnit];
+    setUnits(nextUnits);
+    await handleSaveStructure(nextUnits, lessons);
+  }
+
+  async function handleConfirmDeleteUnit() {
+    if (!deleteUnitTarget) return;
+    const unitId = deleteUnitTarget.id;
+    const nextUnits = units
+      .filter((u) => u.id !== unitId)
+      .map((u, idx) => ({ ...u, order_index: idx }));
+    const nextLessons = lessons
+      .filter((l) => l.unit_id !== unitId)
+      .map((l, idx) => ({ ...l, lesson_number: idx + 1 }));
+    setUnits(nextUnits);
+    setLessons(nextLessons);
+    if (
+      selectedLessonId &&
+      !nextLessons.some((l) => l.id === selectedLessonId)
+    ) {
+      setSelectedLessonId(nextLessons[0]?.id ?? null);
+    }
+    setDeleteUnitTarget(null);
+    await handleSaveStructure(nextUnits, nextLessons);
+  }
+
+  async function handleConfirmClearRoadmap() {
+    setBusyMsg("Removendo plano de aulas completo...");
+    setErrorMsg(null);
+    try {
+      const res = await fetch(`/api/classes/${classRecord.id}/roadmap`, {
+        method: "DELETE",
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setErrorMsg(
+          body.error || "Não foi possível excluir o plano de aulas completo."
+        );
+        return;
+      }
+      setUnits([]);
+      setLessons([]);
+      setSelectedLessonId(null);
+      setClearRoadmapOpen(false);
+      setNoticeMsg("Plano de aulas completo removido. Você pode gerar um novo.");
+      router.refresh();
+    } finally {
+      setBusyMsg(null);
+    }
   }
 
   async function handleGenerateSingleLesson(lessonId: string) {
@@ -664,6 +811,17 @@ export function RoadmapWorkspace({
             <Printer className="h-4 w-4" strokeWidth={1.5} />
             <span>Imprimir plano geral</span>
           </Link>
+          <button
+            type="button"
+            disabled={Boolean(busyMsg) || Boolean(batchProgress)}
+            onClick={() => setClearRoadmapOpen(true)}
+            aria-label="Limpar plano completo"
+            title="Excluir todas as unidades e aulas deste plano"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-3 text-sm font-medium text-[var(--mastery-critical)] hover:bg-[var(--mastery-critical-soft)] disabled:opacity-50"
+          >
+            <Trash2 className="h-4 w-4" strokeWidth={1.5} />
+            <span>Limpar plano</span>
+          </button>
         </div>
       </div>
 
@@ -783,24 +941,72 @@ export function RoadmapWorkspace({
               >
                 <div className="border-b border-[var(--hairline)] pb-3">
                   <div className="flex items-start justify-between gap-2">
-                    <div>
+                    <div className="min-w-0 flex-1">
                       <p className="font-mono-num text-xs text-[var(--ink-muted)]">
                         Unidade {uIdx + 1} · {unitLessons.length} aulas
                       </p>
-                      <h3 className="mt-0.5 text-base font-medium text-[var(--ink-primary)]">
-                        {unit.title}
-                      </h3>
+                      <input
+                        type="text"
+                        aria-label={`Título da Unidade ${uIdx + 1}`}
+                        value={unit.title}
+                        onFocus={() => {
+                          focusUnitTitleRef.current = unit.title;
+                        }}
+                        onChange={(e) =>
+                          setUnits((prev) =>
+                            prev.map((u) =>
+                              u.id === unit.id
+                                ? { ...u, title: e.target.value }
+                                : u
+                            )
+                          )
+                        }
+                        onBlur={() => {
+                          const trimmed = unit.title.trim();
+                          if (!trimmed) {
+                            const restore = focusUnitTitleRef.current || `Unidade ${uIdx + 1}`;
+                            setUnits((prev) =>
+                              prev.map((u) =>
+                                u.id === unit.id ? { ...u, title: restore } : u
+                              )
+                            );
+                            return;
+                          }
+                          if (focusUnitTitleRef.current !== null && trimmed !== focusUnitTitleRef.current) {
+                            focusUnitTitleRef.current = null;
+                            void handleSaveStructure(units, lessons);
+                          }
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.currentTarget.blur();
+                          }
+                        }}
+                        className="mt-0.5 w-full rounded bg-transparent px-1 -mx-1 text-base font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-surface)] focus:bg-[var(--bg-surface)] focus:outline-none focus:ring-1 focus:ring-[var(--accent)]"
+                      />
                     </div>
-                    {unitPending > 0 ? (
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {unitPending > 0 ? (
+                        <button
+                          type="button"
+                          disabled={Boolean(busyMsg) || Boolean(batchProgress)}
+                          onClick={() => handleBatchGenerate(unit.id)}
+                          className="shrink-0 rounded-md border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs font-medium text-[var(--accent)] hover:bg-[var(--accent-soft)]"
+                        >
+                          Detalhar unidade ({unitPending})
+                        </button>
+                      ) : null}
                       <button
                         type="button"
                         disabled={Boolean(busyMsg) || Boolean(batchProgress)}
-                        onClick={() => handleBatchGenerate(unit.id)}
-                        className="shrink-0 rounded-md border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs font-medium text-[var(--accent)] hover:bg-[var(--accent-soft)]"
+                        aria-label={`Excluir unidade ${unit.title}`}
+                        title="Excluir unidade e suas aulas"
+                        onClick={() => setDeleteUnitTarget(unit)}
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--ink-muted)] hover:bg-[var(--mastery-critical-soft)] hover:text-[var(--mastery-critical)] disabled:opacity-50"
                       >
-                        Detalhar unidade ({unitPending})
+                        <Trash2 className="h-3.5 w-3.5" strokeWidth={1.5} />
                       </button>
-                    ) : null}
+                    </div>
                   </div>
                   {unit.essential_question ? (
                     <p className="mt-1.5 text-xs text-[var(--ink-secondary)]">
@@ -882,7 +1088,7 @@ export function RoadmapWorkspace({
                             <button
                               type="button"
                               aria-label="Excluir aula"
-                              onClick={() => handleDeleteLesson(lesson.id)}
+                              onClick={() => setDeleteLessonTarget(lesson)}
                               className="inline-flex h-6 w-6 items-center justify-center rounded text-[var(--ink-muted)] hover:text-[var(--mastery-critical)]"
                             >
                               <Trash2 className="h-3.5 w-3.5" strokeWidth={1.5} />
@@ -922,6 +1128,16 @@ export function RoadmapWorkspace({
               </div>
             );
           })}
+
+          <button
+            type="button"
+            disabled={Boolean(busyMsg) || Boolean(batchProgress)}
+            onClick={handleAddUnit}
+            className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-[var(--hairline-strong)] bg-[var(--bg-card)] text-xs font-medium text-[var(--ink-secondary)] hover:bg-[var(--bg-surface)] hover:text-[var(--ink-primary)] disabled:opacity-50"
+          >
+            <Plus className="h-4 w-4" strokeWidth={1.5} />
+            <span>Adicionar nova unidade</span>
+          </button>
         </div>
 
         {/* Right Lesson Canvas */}
@@ -1004,6 +1220,26 @@ export function RoadmapWorkspace({
                       </button>
                     </>
                   ) : null}
+                  <button
+                    type="button"
+                    disabled={Boolean(busyMsg) || Boolean(batchProgress)}
+                    onClick={() => handleDuplicateLesson(selectedLesson)}
+                    title="Criar uma cópia desta aula"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-raised)] disabled:opacity-50"
+                  >
+                    <Copy className="h-3.5 w-3.5" strokeWidth={1.5} />
+                    <span>Duplicar</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(busyMsg) || Boolean(batchProgress)}
+                    onClick={() => setDeleteLessonTarget(selectedLesson)}
+                    title="Excluir esta aula"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--mastery-critical)] hover:bg-[var(--mastery-critical-soft)] disabled:opacity-50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" strokeWidth={1.5} />
+                    <span>Excluir</span>
+                  </button>
                 </div>
               </div>
 
@@ -1664,14 +1900,25 @@ export function RoadmapWorkspace({
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--hairline)] pt-4">
-                    <button
-                      type="button"
-                      disabled={Boolean(busyMsg)}
-                      onClick={() => handleGenerateSingleLesson(selectedLesson.id)}
-                      className="inline-flex h-9 items-center rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-raised)]"
-                    >
-                      Regerar plano desta aula
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={Boolean(busyMsg)}
+                        onClick={() => handleGenerateSingleLesson(selectedLesson.id)}
+                        className="inline-flex h-9 items-center rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-raised)]"
+                      >
+                        Regerar plano desta aula
+                      </button>
+                      <button
+                        type="button"
+                        disabled={Boolean(busyMsg)}
+                        onClick={() => setClearPlanTarget(selectedLesson)}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--ink-secondary)] hover:bg-[var(--bg-raised)] hover:text-[var(--ink-primary)]"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.5} />
+                        <span>Limpar plano (refazer do zero)</span>
+                      </button>
+                    </div>
                     <button
                       type="button"
                       disabled={Boolean(busyMsg)}
@@ -1688,6 +1935,134 @@ export function RoadmapWorkspace({
           ) : null}
         </div>
       </div>
+
+      {/* Delete Lesson Modal */}
+      <ModalDialog
+        open={Boolean(deleteLessonTarget)}
+        onClose={() => !busyMsg && setDeleteLessonTarget(null)}
+        title="Excluir aula"
+        description={
+          deleteLessonTarget
+            ? `Tem certeza que deseja excluir a Aula ${deleteLessonTarget.lesson_number} ("${deleteLessonTarget.title}")?`
+            : undefined
+        }
+        preventBackdropDismiss={Boolean(busyMsg)}
+      >
+        <div className="flex justify-end gap-2">
+          <button
+            type="button"
+            autoFocus
+            disabled={Boolean(busyMsg)}
+            onClick={() => setDeleteLessonTarget(null)}
+            className="h-9 rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-4 text-sm font-medium text-[var(--ink-primary)]"
+          >
+            Cancelar
+          </button>
+          <button
+            type="button"
+            disabled={Boolean(busyMsg)}
+            onClick={handleConfirmDeleteLesson}
+            className="h-9 rounded-lg bg-[var(--mastery-critical)] px-4 text-sm font-medium text-white hover:opacity-90 disabled:opacity-50"
+          >
+            Confirmar exclusão
+          </button>
+        </div>
+      </ModalDialog>
+
+      {/* Delete Unit Modal */}
+      <ModalDialog
+        open={Boolean(deleteUnitTarget)}
+        onClose={() => !busyMsg && setDeleteUnitTarget(null)}
+        title="Excluir unidade"
+        description={
+          deleteUnitTarget
+            ? `Tem certeza que deseja excluir "${deleteUnitTarget.title}" e todas as aulas dentro dela?`
+            : undefined
+        }
+        preventBackdropDismiss={Boolean(busyMsg)}
+      >
+        <div className="flex justify-end gap-2">
+          <button
+            type="button"
+            autoFocus
+            disabled={Boolean(busyMsg)}
+            onClick={() => setDeleteUnitTarget(null)}
+            className="h-9 rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-4 text-sm font-medium text-[var(--ink-primary)]"
+          >
+            Cancelar
+          </button>
+          <button
+            type="button"
+            disabled={Boolean(busyMsg)}
+            onClick={handleConfirmDeleteUnit}
+            className="h-9 rounded-lg bg-[var(--mastery-critical)] px-4 text-sm font-medium text-white hover:opacity-90 disabled:opacity-50"
+          >
+            Excluir unidade
+          </button>
+        </div>
+      </ModalDialog>
+
+      {/* Clear Single Lesson Plan Modal */}
+      <ModalDialog
+        open={Boolean(clearPlanTarget)}
+        onClose={() => !busyMsg && setClearPlanTarget(null)}
+        title="Limpar conteúdo detalhado da aula"
+        description={
+          clearPlanTarget
+            ? `Isso removerá o plano em blocos da aula "${clearPlanTarget.title}" e a marcará como pendente para você refazer do zero.`
+            : undefined
+        }
+        preventBackdropDismiss={Boolean(busyMsg)}
+      >
+        <div className="flex justify-end gap-2">
+          <button
+            type="button"
+            autoFocus
+            disabled={Boolean(busyMsg)}
+            onClick={() => setClearPlanTarget(null)}
+            className="h-9 rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-4 text-sm font-medium text-[var(--ink-primary)]"
+          >
+            Cancelar
+          </button>
+          <button
+            type="button"
+            disabled={Boolean(busyMsg)}
+            onClick={handleConfirmClearLessonPlan}
+            className="h-9 rounded-lg bg-[var(--mastery-critical)] px-4 text-sm font-medium text-white hover:opacity-90 disabled:opacity-50"
+          >
+            Limpar conteúdo
+          </button>
+        </div>
+      </ModalDialog>
+
+      {/* Clear Full Roadmap Modal */}
+      <ModalDialog
+        open={clearRoadmapOpen}
+        onClose={() => !busyMsg && setClearRoadmapOpen(false)}
+        title="Limpar plano de aulas completo"
+        description="Tem certeza que deseja excluir todas as unidades e aulas deste plano? Você poderá gerar um novo plano do zero em seguida."
+        preventBackdropDismiss={Boolean(busyMsg)}
+      >
+        <div className="flex justify-end gap-2">
+          <button
+            type="button"
+            autoFocus
+            disabled={Boolean(busyMsg)}
+            onClick={() => setClearRoadmapOpen(false)}
+            className="h-9 rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-4 text-sm font-medium text-[var(--ink-primary)]"
+          >
+            Cancelar
+          </button>
+          <button
+            type="button"
+            disabled={Boolean(busyMsg)}
+            onClick={handleConfirmClearRoadmap}
+            className="h-9 rounded-lg bg-[var(--mastery-critical)] px-4 text-sm font-medium text-white hover:opacity-90 disabled:opacity-50"
+          >
+            Excluir plano completo
+          </button>
+        </div>
+      </ModalDialog>
     </div>
   );
 }

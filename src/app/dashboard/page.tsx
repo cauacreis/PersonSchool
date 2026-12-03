@@ -1,13 +1,13 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { ArrowRight, BookOpen, Plus, Zap } from "lucide-react";
+import { Plus, Zap } from "lucide-react";
 import { AccountPrivacyControls } from "@/components/dashboard/account-privacy-controls";
+import { DashboardClassGrid } from "@/components/dashboard/dashboard-class-grid";
 import { InstitutionalHeaderCard } from "@/components/dashboard/institutional-header-card";
 import { AppHeader } from "@/components/layout/app-header";
-import { MasteryBadge } from "@/components/ui/mastery-margin";
 import { classifyMasteryBand } from "@/lib/analytics/mastery";
 import { getAuthenticatedTeacher } from "@/lib/supabase/server";
-import { CLASS_STATUS_LABELS, formatDateBR, formatPct } from "@/lib/utils";
+import { formatPct } from "@/lib/utils";
 import type { ClassRecord } from "@/types/domain";
 
 export const dynamic = "force-dynamic";
@@ -224,76 +224,7 @@ export default async function DashboardPage() {
 
         {/* Class cards */}
         <section aria-label="Lista de turmas" className="mt-8">
-          {classStats.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-[var(--hairline-strong)] bg-[var(--bg-card)] p-12 text-center">
-              <BookOpen
-                className="mx-auto h-8 w-8 text-[var(--ink-muted)]"
-                strokeWidth={1.5}
-              />
-              <h2 className="mt-4 text-lg font-medium text-[var(--ink-primary)]">
-                Nenhuma turma criada ainda
-              </h2>
-              <p className="mx-auto mt-1 max-w-md text-sm text-[var(--ink-secondary)]">
-                Informe uma ementa ou tema de estudo para gerar o diagnóstico inicial da turma e montar todo o semestre.
-              </p>
-              <Link
-                href="/turmas/nova"
-                className="mt-6 inline-flex h-10 items-center gap-2 rounded-lg bg-[var(--accent)] px-4 text-sm font-medium text-white transition-colors hover:bg-[var(--accent-hover)]"
-              >
-                <Plus className="h-4 w-4" strokeWidth={1.5} />
-                <span>Criar primeira turma</span>
-              </Link>
-            </div>
-          ) : (
-            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-              {classStats.map((item) => (
-                <Link
-                  key={item.cls.id}
-                  href={`/turmas/${item.cls.id}`}
-                  className="mastery-margin group flex flex-col justify-between rounded-xl border border-[var(--hairline)] bg-[var(--bg-card)] p-5 transition-colors hover:border-[var(--hairline-strong)] hover:bg-[var(--bg-surface)]"
-                  data-band={item.band}
-                >
-                  <div>
-                    <div className="flex items-start justify-between gap-3">
-                      <span className="text-xs font-medium text-[var(--ink-muted)]">
-                        {item.cls.subject}
-                        {item.cls.education_level
-                          ? ` · ${item.cls.education_level}`
-                          : ""}
-                      </span>
-                      <span className="rounded bg-[var(--bg-raised)] px-2 py-0.5 text-xs text-[var(--ink-secondary)]">
-                        {CLASS_STATUS_LABELS[item.cls.status]}
-                      </span>
-                    </div>
-
-                    <h2 className="mt-2 text-lg font-medium text-[var(--ink-primary)] group-hover:text-[var(--accent)]">
-                      {item.cls.title}
-                    </h2>
-
-                    <div className="mt-3">
-                      <MasteryBadge band={item.band} scorePct={item.avgPct} />
-                    </div>
-                  </div>
-
-                  <div className="mt-5 flex items-center justify-between border-t border-[var(--hairline)] pt-3 text-xs text-[var(--ink-secondary)]">
-                    <div className="flex items-center gap-4 font-mono-num">
-                      <span>{item.studentCount} alunos</span>
-                      <span>
-                        {item.detailedLessons}/{item.cls.total_lessons} aulas
-                      </span>
-                    </div>
-                    <span className="inline-flex items-center gap-1 font-medium text-[var(--accent)]">
-                      <span>Abrir</span>
-                      <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.5} />
-                    </span>
-                  </div>
-                  <p className="mt-1 text-[11px] text-[var(--ink-muted)]">
-                    Atualizada em {formatDateBR(item.cls.updated_at)}
-                  </p>
-                </Link>
-              ))}
-            </div>
-          )}
+          <DashboardClassGrid initialItems={classStats} />
         </section>
 
         <InstitutionalHeaderCard

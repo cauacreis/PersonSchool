@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  Check,
+  Copy,
   Download,
   Plus,
   Printer,
@@ -16,11 +16,15 @@ import { SelectablePill } from "@/components/ui/mastery-margin";
 import { ModalDialog } from "@/components/ui/modal-dialog";
 import { QrCodeBox } from "@/components/ui/qr-code-box";
 import { FriendlyErrorAlert } from "@/components/ui/friendly-error-alert";
-import { QuestionImagePicker } from "@/components/ui/question-image-picker";
+import { QuestionEditorCard } from "@/components/assessments/question-editor-card";
+import {
+  createBlankQuestion,
+  duplicateQuestionInList,
+  moveQuestionInList,
+} from "@/lib/assessments/question-draft";
 import { fetchAiWithRetry } from "@/lib/ai/fetch-with-retry";
 import {
   ASSESSMENT_TYPE_LABELS,
-  BLOOM_LABELS,
   downloadTextFile,
   formatPct,
 } from "@/lib/utils";
@@ -323,6 +327,30 @@ export function AssessmentsHub({
     }
   }
 
+  async function handleDuplicateAssessment(a: AssessmentRecord) {
+    setBusyMsg("Duplicando avaliação...");
+    setErrorMsg(null);
+    setNoticeMsg(null);
+    try {
+      const res = await fetch(`/api/assessments/${a.id}/duplicate`, {
+        method: "POST",
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok || !body.assessment) {
+        setErrorMsg(body.error || "Não foi possível duplicar a avaliação.");
+        return;
+      }
+      setAssessments((prev) => [...prev, body.assessment]);
+      setQuestions((prev) => [...prev, ...(body.questions || [])]);
+      setNoticeMsg(`Cópia "${body.assessment.title}" criada como rascunho.`);
+      router.refresh();
+    } catch {
+      setErrorMsg("Falha de conexão ao duplicar avaliação.");
+    } finally {
+      setBusyMsg(null);
+    }
+  }
+
   async function handleConfirmDelete() {
     if (!deleteTarget) return;
     setBusyMsg("Excluindo avaliação...");
@@ -473,6 +501,16 @@ export function AssessmentsHub({
                       className="rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-raised)]"
                     >
                       Editar
+                    </button>
+                    <button
+                      type="button"
+                      disabled={Boolean(busyMsg)}
+                      onClick={() => handleDuplicateAssessment(a)}
+                      title="Criar uma cópia desta avaliação"
+                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-raised)] disabled:opacity-50"
+                    >
+                      <Copy className="h-3.5 w-3.5" strokeWidth={1.5} />
+                      <span>Duplicar</span>
                     </button>
                     <Link
                       href={`/print/assessment/${a.id}`}
@@ -698,6 +736,7 @@ export function AssessmentsHub({
       >
         {editAssessment ? (
           <div className="max-h-[75vh] space-y-4 overflow-y-auto pr-1">
+            {errorMsg ? <FriendlyErrorAlert message={errorMsg} /> : null}
             <form
               onSubmit={handleRefineEdited}
               className="flex flex-col gap-2 sm:flex-row"
@@ -763,146 +802,98 @@ export function AssessmentsHub({
 
             <div className="space-y-3">
               {editQuestions.map((q, idx) => (
-                <div
+                <QuestionEditorCard
                   key={q.id}
-                  className="rounded-xl border border-[var(--hairline)] bg-[var(--bg-surface)] p-3.5"
-                >
-                  <div className="flex items-center justify-between text-xs text-[var(--ink-muted)]">
-                    <span className="font-mono-num">
-                      Questão {idx + 1} · {BLOOM_LABELS[q.bloom_level]}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setEditQuestions((prev) =>
-                          prev.filter((item) => item.id !== q.id)
-                        )
-                      }
-                      className="text-[var(--mastery-critical)] hover:underline"
-                    >
-                      Remover
-                    </button>
-                  </div>
-                  <textarea
-                    rows={2}
-                    value={q.prompt}
-                    onChange={(e) =>
-                      setEditQuestions((prev) =>
-                        prev.map((item) =>
-                          item.id === q.id
-                            ? { ...item, prompt: e.target.value }
-                            : item
-                        )
+                  question={q}
+                  index={idx}
+                  totalCount={editQuestions.length}
+                  topics={topics}
+                  subject={classRecord.subject}
+                  educationLevel={classRecord.education_level}
+                  onUpdate={(patch) =>
+                    setEditQuestions((prev) =>
+                      prev.map((item) =>
+                        item.id === q.id ? { ...item, ...patch } : item
                       )
-                    }
-                    className="ps-input mt-2 text-sm"
-                  />
-                  <div className="mt-2">
-                    <QuestionImagePicker
-                      imageUrl={q.image_url}
-                      imageCaption={q.image_caption}
-                      onChange={(patch) =>
-                        setEditQuestions((prev) =>
-                          prev.map((item) =>
-                            item.id === q.id
-                              ? {
-                                  ...item,
-                                  image_url: patch.imageUrl,
-                                  image_caption: patch.imageCaption,
-                                }
-                              : item
-                          )
-                        )
-                      }
-                    />
-                  </div>
-                  {q.question_type === "multiple_choice" &&
-                  Array.isArray(q.options) ? (
-                    <div className="mt-2 space-y-1.5">
-                      {q.options.map((opt, oIdx) => (
-                        <div key={oIdx} className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setEditQuestions((prev) =>
-                                prev.map((item) =>
-                                  item.id === q.id
-                                    ? { ...item, correct_option_index: oIdx }
-                                    : item
-                                )
-                              )
-                            }
-                            className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded border text-xs ${
-                              q.correct_option_index === oIdx
-                                ? "border-[var(--mastery-proficient)] bg-[var(--mastery-proficient)] text-white"
-                                : "border-[var(--hairline)] bg-[var(--bg-card)] text-[var(--ink-muted)]"
-                            }`}
-                          >
-                            {q.correct_option_index === oIdx ? (
-                              <Check className="h-3.5 w-3.5" strokeWidth={2} />
-                            ) : (
-                              String.fromCharCode(65 + oIdx)
-                            )}
-                          </button>
-                          <input
-                            type="text"
-                            value={opt.label}
-                            onChange={(e) =>
-                              setEditQuestions((prev) =>
-                                prev.map((item) => {
-                                  if (item.id !== q.id || !item.options)
-                                    return item;
-                                  const nextOpts = [...item.options];
-                                  nextOpts[oIdx] = {
-                                    ...nextOpts[oIdx],
-                                    label: e.target.value,
-                                  };
-                                  return { ...item, options: nextOpts };
-                                })
-                              )
-                            }
-                            className="ps-input py-1 text-xs"
-                          />
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <textarea
-                      rows={2}
-                      value={q.expected_answer || ""}
-                      onChange={(e) =>
-                        setEditQuestions((prev) =>
-                          prev.map((item) =>
-                            item.id === q.id
-                              ? { ...item, expected_answer: e.target.value }
-                              : item
-                          )
-                        )
-                      }
-                      className="ps-input mt-2 text-xs"
-                    />
-                  )}
-                </div>
+                    )
+                  }
+                  onMove={(dir) =>
+                    setEditQuestions((prev) =>
+                      moveQuestionInList(prev, q.id, dir)
+                    )
+                  }
+                  onDuplicate={() =>
+                    setEditQuestions((prev) =>
+                      duplicateQuestionInList(prev, q.id)
+                    )
+                  }
+                  onRemove={() =>
+                    setEditQuestions((prev) =>
+                      prev.filter((item) => item.id !== q.id)
+                    )
+                  }
+                  onError={setErrorMsg}
+                />
               ))}
             </div>
 
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setEditAssessment(null)}
-                className="h-9 rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-4 text-sm text-[var(--ink-primary)]"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                disabled={Boolean(busyMsg)}
-                onClick={handleSaveEditedQuestions}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 text-sm font-medium text-white hover:bg-[var(--accent-hover)]"
-              >
-                <Save className="h-4 w-4" strokeWidth={1.5} />
-                <span>Salvar alterações</span>
-              </button>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setEditQuestions((prev) => [
+                      ...prev,
+                      createBlankQuestion({
+                        assessmentId: editAssessment.id,
+                        topicId: topics[0]?.id ?? null,
+                        orderIndex: prev.length,
+                        questionType: "multiple_choice",
+                      }),
+                    ])
+                  }
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-raised)]"
+                >
+                  <Plus className="h-3.5 w-3.5" strokeWidth={1.5} />
+                  <span>Adicionar objetiva</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setEditQuestions((prev) => [
+                      ...prev,
+                      createBlankQuestion({
+                        assessmentId: editAssessment.id,
+                        topicId: topics[0]?.id ?? null,
+                        orderIndex: prev.length,
+                        questionType: "open_ended",
+                      }),
+                    ])
+                  }
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-raised)]"
+                >
+                  <Plus className="h-3.5 w-3.5" strokeWidth={1.5} />
+                  <span>Adicionar dissertativa</span>
+                </button>
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditAssessment(null)}
+                  className="h-9 rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-4 text-sm text-[var(--ink-primary)]"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={Boolean(busyMsg)}
+                  onClick={handleSaveEditedQuestions}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 text-sm font-medium text-white hover:bg-[var(--accent-hover)]"
+                >
+                  <Save className="h-4 w-4" strokeWidth={1.5} />
+                  <span>Salvar alterações</span>
+                </button>
+              </div>
             </div>
           </div>
         ) : null}

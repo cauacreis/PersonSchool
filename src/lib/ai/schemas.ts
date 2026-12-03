@@ -230,6 +230,50 @@ export const RefinedAssessmentSchema = z.object({
   assessment: GeneratedAssessmentSchema,
 });
 
+export function normalizeSingleQuestion(
+  q: z.infer<typeof AssessmentQuestionAISchema>
+): z.infer<typeof AssessmentQuestionAISchema> {
+  const topicIndex = Math.max(0, Math.round(q.topicIndex || 0));
+  const points = Math.max(0.5, Math.min(10, Number(q.points) || 1));
+
+  if (q.questionType === "multiple_choice") {
+    const opts =
+      Array.isArray(q.options) && q.options.length > 0
+        ? q.options
+        : [{ label: "Alternativa A", distractorRationale: "Gerada" }];
+    const idxRaw =
+      typeof q.correctOptionIndex === "number" ? q.correctOptionIndex : 0;
+    const correctOptionIndex = Math.max(
+      0,
+      Math.min(opts.length - 1, Math.round(idxRaw))
+    );
+    return {
+      ...q,
+      topicIndex,
+      points,
+      options: opts,
+      correctOptionIndex,
+      expectedAnswer: null,
+      rubric: null,
+    };
+  }
+
+  return {
+    ...q,
+    topicIndex,
+    points,
+    options: null,
+    correctOptionIndex: null,
+    expectedAnswer: q.expectedAnswer || "Resposta esperada.",
+    rubric: q.rubric || {
+      excellent: "Responde completamente com justificativa correta.",
+      partial: "Apresenta a ideia principal com lacunas pontuais.",
+      insufficient: "Não resolve ou demonstra erro conceitual central.",
+      commonMisconceptions: [],
+    },
+  };
+}
+
 export function normalizeGeneratedAssessment(
   raw: z.infer<typeof GeneratedAssessmentSchema>
 ): z.infer<typeof GeneratedAssessmentSchema> {
@@ -240,47 +284,7 @@ export function normalizeGeneratedAssessment(
   return {
     title: raw.title.trim() || "Avaliação",
     instructions: raw.instructions.trim() || "Leia cada questão com atenção.",
-    questions: raw.questions.map((q) => {
-      const topicIndex = Math.max(0, Math.round(q.topicIndex || 0));
-      const points = Math.max(0.5, Math.min(10, Number(q.points) || 1));
-
-      if (q.questionType === "multiple_choice") {
-        const opts =
-          Array.isArray(q.options) && q.options.length > 0
-            ? q.options
-            : [{ label: "Alternativa A", distractorRationale: "Gerada" }];
-        const idxRaw =
-          typeof q.correctOptionIndex === "number" ? q.correctOptionIndex : 0;
-        const correctOptionIndex = Math.max(
-          0,
-          Math.min(opts.length - 1, Math.round(idxRaw))
-        );
-        return {
-          ...q,
-          topicIndex,
-          points,
-          options: opts,
-          correctOptionIndex,
-          expectedAnswer: null,
-          rubric: null,
-        };
-      }
-
-      return {
-        ...q,
-        topicIndex,
-        points,
-        options: null,
-        correctOptionIndex: null,
-        expectedAnswer: q.expectedAnswer || "Resposta esperada.",
-        rubric: q.rubric || {
-          excellent: "Responde completamente com justificativa correta.",
-          partial: "Apresenta a ideia principal com lacunas pontuais.",
-          insufficient: "Não resolve ou demonstra erro conceitual central.",
-          commonMisconceptions: [],
-        },
-      };
-    }),
+    questions: raw.questions.map(normalizeSingleQuestion),
   };
 }
 

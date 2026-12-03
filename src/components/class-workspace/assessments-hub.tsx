@@ -11,6 +11,7 @@ import {
   QrCode,
   Save,
   Trash2,
+  Undo2,
 } from "lucide-react";
 import { SelectablePill } from "@/components/ui/mastery-margin";
 import { ModalDialog } from "@/components/ui/modal-dialog";
@@ -22,6 +23,7 @@ import {
   duplicateQuestionInList,
   moveQuestionInList,
 } from "@/lib/assessments/question-draft";
+import { useCtrlZ } from "@/lib/hooks/use-ctrl-z";
 import { fetchAiWithRetry } from "@/lib/ai/fetch-with-retry";
 import {
   ASSESSMENT_TYPE_LABELS,
@@ -128,6 +130,10 @@ export function AssessmentsHub({
   const [editQuestions, setEditQuestions] = useState<
     AssessmentQuestionRecord[]
   >([]);
+  const [editUndoStack, setEditUndoStack] = useState<
+    { label: string; questions: AssessmentQuestionRecord[] }[]
+  >([]);
+  const [editUndoNote, setEditUndoNote] = useState<string | null>(null);
   const [refineText, setRefineText] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<AssessmentRecord | null>(
     null
@@ -136,6 +142,39 @@ export function AssessmentsHub({
   const [busyMsg, setBusyMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
+
+  function pushEditUndo(label: string) {
+    const snapshot = editQuestions.map((q) => ({
+      ...q,
+      options: q.options ? q.options.map((o) => ({ ...o })) : null,
+      rubric: q.rubric
+        ? {
+            ...q.rubric,
+            commonMisconceptions: [...(q.rubric.commonMisconceptions || [])],
+          }
+        : null,
+    }));
+    setEditUndoStack((prev) => [
+      ...prev.slice(-14),
+      { label, questions: snapshot },
+    ]);
+    setEditUndoNote(label);
+  }
+
+  function handleUndoEditQuestions() {
+    setEditUndoStack((prev) => {
+      if (prev.length === 0) return prev;
+      const last = prev[prev.length - 1];
+      setEditQuestions(last.questions);
+      setEditUndoNote(`Desfeito: ${last.label}`);
+      return prev.slice(0, -1);
+    });
+  }
+
+  useCtrlZ(
+    Boolean(editAssessment) && editUndoStack.length > 0,
+    handleUndoEditQuestions
+  );
 
   const studentMap = new Map(students.map((s) => [s.id, s]));
 
@@ -219,6 +258,8 @@ export function AssessmentsHub({
   function openEditor(a: AssessmentRecord) {
     setEditAssessment(a);
     setEditQuestions(questions.filter((q) => q.assessment_id === a.id));
+    setEditUndoStack([]);
+    setEditUndoNote(null);
     setRefineText("");
   }
 
@@ -737,6 +778,23 @@ export function AssessmentsHub({
         {editAssessment ? (
           <div className="max-h-[75vh] space-y-4 overflow-y-auto pr-1">
             {errorMsg ? <FriendlyErrorAlert message={errorMsg} /> : null}
+            {editUndoNote || editUndoStack.length > 0 ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--hairline)] bg-[var(--bg-surface)] px-3 py-2 text-xs text-[var(--ink-secondary)]">
+                <span>
+                  {editUndoNote || "Alteração recente nas questões."}
+                </span>
+                {editUndoStack.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={handleUndoEditQuestions}
+                    className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-50 px-2.5 py-1 font-medium text-amber-800 hover:bg-amber-100"
+                  >
+                    <Undo2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    <span>Desfazer (Ctrl+Z)</span>
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
             <form
               onSubmit={handleRefineEdited}
               className="flex flex-col gap-2 sm:flex-row"
@@ -817,21 +875,25 @@ export function AssessmentsHub({
                       )
                     )
                   }
-                  onMove={(dir) =>
+                  onMove={(dir) => {
+                    pushEditUndo("ordem das questões");
                     setEditQuestions((prev) =>
                       moveQuestionInList(prev, q.id, dir)
-                    )
-                  }
-                  onDuplicate={() =>
+                    );
+                  }}
+                  onDuplicate={() => {
+                    pushEditUndo(`Questão ${idx + 1} duplicada`);
                     setEditQuestions((prev) =>
                       duplicateQuestionInList(prev, q.id)
-                    )
-                  }
-                  onRemove={() =>
+                    );
+                  }}
+                  onRemove={() => {
+                    pushEditUndo(`Questão ${idx + 1} removida`);
                     setEditQuestions((prev) =>
                       prev.filter((item) => item.id !== q.id)
-                    )
-                  }
+                    );
+                  }}
+                  onBeforeReplace={(label) => pushEditUndo(label)}
                   onError={setErrorMsg}
                 />
               ))}
@@ -841,7 +903,8 @@ export function AssessmentsHub({
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={() => {
+                    pushEditUndo("questão objetiva adicionada");
                     setEditQuestions((prev) => [
                       ...prev,
                       createBlankQuestion({
@@ -850,8 +913,8 @@ export function AssessmentsHub({
                         orderIndex: prev.length,
                         questionType: "multiple_choice",
                       }),
-                    ])
-                  }
+                    ]);
+                  }}
                   className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-raised)]"
                 >
                   <Plus className="h-3.5 w-3.5" strokeWidth={1.5} />
@@ -859,7 +922,8 @@ export function AssessmentsHub({
                 </button>
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={() => {
+                    pushEditUndo("questão dissertativa adicionada");
                     setEditQuestions((prev) => [
                       ...prev,
                       createBlankQuestion({
@@ -868,13 +932,24 @@ export function AssessmentsHub({
                         orderIndex: prev.length,
                         questionType: "open_ended",
                       }),
-                    ])
-                  }
+                    ]);
+                  }}
                   className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-raised)]"
                 >
                   <Plus className="h-3.5 w-3.5" strokeWidth={1.5} />
                   <span>Adicionar dissertativa</span>
                 </button>
+                {editUndoStack.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={handleUndoEditQuestions}
+                    title="Voltar atrás (Ctrl+Z)"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-50 px-3 text-xs font-medium text-amber-800 hover:bg-amber-100"
+                  >
+                    <Undo2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    <span>Desfazer (Ctrl+Z)</span>
+                  </button>
+                ) : null}
               </div>
               <div className="flex gap-2">
                 <button

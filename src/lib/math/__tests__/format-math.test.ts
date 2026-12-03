@@ -1,10 +1,59 @@
 import { describe, expect, it } from "vitest";
-import { normalizeLatexMath, parseMathSegments } from "../format-math";
+import {
+  formatMathReadableFallback,
+  normalizeLatexMath,
+  parseMathSegments,
+  repairCorruptedLatex,
+} from "../format-math";
 
 describe("format-math", () => {
   it("normalizes multi-digit and negative exponents without braces", () => {
     expect(normalizeLatexMath("10^-6")).toBe("10^{-6}");
     expect(normalizeLatexMath("9 \\times 10^15")).toBe("9 \\times 10^{15}");
+  });
+
+  it("normalizes Brazilian decimal commas and Portuguese trig commands for KaTeX", () => {
+    expect(normalizeLatexMath("-3,5 °C")).toBe("-3{,}5 ^\\circ C");
+    expect(normalizeLatexMath("\\sen(30°) + \\tg(x)")).toBe(
+      "\\operatorname{sen}(30^\\circ ) + \\operatorname{tg}(x)"
+    );
+  });
+
+  it("repairs LaTeX commands corrupted by JSON control characters (\\f, \\t, \\b, \\r)", () => {
+    const broken =
+      "$-3 + 2 \u0009imes (\u000Crac{1}{2} - \u000Crac{3}{4})$ e -\u000Crac{5}{4} e \u0008eta \u000Dightarrow \u0009heta";
+    const repaired = repairCorruptedLatex(broken);
+    expect(repaired).toContain("\\times");
+    expect(repaired).toContain("\\frac{1}{2}");
+    expect(repaired).toContain("\\frac{3}{4}");
+    expect(repaired).toContain("-\\frac{5}{4}");
+    expect(repaired).toContain("\\beta");
+    expect(repaired).toContain("\\rightarrow");
+    expect(repaired).toContain("\\theta");
+
+    const segments = parseMathSegments(
+      "Calcule $-3 + 2 \u0009imes (\u000Crac{1}{2} - \u000Crac{3}{4})$ ou -\u000Crac{5}{4} °C."
+    );
+    const mathParts = segments
+      .filter((s) => s.type === "inline-math")
+      .map((s) => s.content);
+    expect(mathParts).toEqual([
+      "-3 + 2 \\times (\\frac{1}{2} - \\frac{3}{4})",
+      "\\frac{5}{4}",
+    ]);
+  });
+
+  it("never treats currency dollar signs like R$ 1.000,00 ... R$ 20,00 as LaTeX math", () => {
+    const text =
+      "Uma empresa tem custo fixo mensal de R$ 1.000,00 e custo variável de R$ 20,00 por unidade produzida. Cada unidade é vendida por R$ 50,00.";
+    const noSpaceText =
+      "Uma empresa tem custo fixo mensal de R$1.000,00 e custo variável de R$ 20,00.";
+
+    for (const sample of [text, noSpaceText]) {
+      const segments = parseMathSegments(sample);
+      expect(segments.every((s) => s.type === "text")).toBe(true);
+      expect(segments.map((s) => s.content).join("")).toBe(sample);
+    }
   });
 
   it("converts simple numeric fractions and multiplication signs in plain text", () => {
@@ -22,18 +71,33 @@ describe("format-math", () => {
     expect(joinedText).toContain("2 × (");
   });
 
-  it("does not mangle dates like 12/05/2026 or URLs", () => {
+  it("handles nested LaTeX, subscripts and powers outside $ delimiters without double-wrapping", () => {
     const segments = parseMathSegments(
-      "Entrega em 12/05/2026 via https://example.com/1/2"
+      "Considere \\frac{\\sqrt{2}}{2}, velocidade v_0 e 10^{-6} m."
     );
-    expect(segments.some((s) => s.type !== "text")).toBe(false);
+    expect(segments.filter((s) => s.type === "inline-math")).toEqual([
+      { type: "inline-math", content: "\\frac{\\sqrt{2}}{2}" },
+      { type: "inline-math", content: "v_{0}" },
+      { type: "inline-math", content: "10^{-6}" },
+    ]);
   });
 
-  it("parses explicit \\(...\\) and $...$ math delimiters", () => {
+  it("does not mangle dates like 12/05/2026 or URLs or Markdown bold", () => {
+    const segments = parseMathSegments(
+      "**Importante:** entrega em 12/05/2026 via https://example.com/1/2"
+    );
+    expect(segments.some((s) => s.type !== "text")).toBe(false);
+    expect(segments.map((s) => s.content).join("")).toContain("**Importante:**");
+  });
+
+  it("parses explicit \\(...\\) and $...$ math delimiters and produces clean fallback", () => {
     const segments = parseMathSegments("Massa de \\(10^-6 kg\\) e $E = mc^2$.");
     expect(segments.filter((s) => s.type === "inline-math")).toEqual([
       { type: "inline-math", content: "10^{-6} kg" },
       { type: "inline-math", content: "E = mc^2" },
     ]);
+    expect(formatMathReadableFallback("\\frac{1}{2} \\times 10^{-6}")).toBe(
+      "(1)/(2) × 10⁻⁶"
+    );
   });
 });

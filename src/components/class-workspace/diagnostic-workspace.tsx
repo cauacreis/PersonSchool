@@ -10,6 +10,7 @@ import {
   RefreshCw,
   Save,
   Trash2,
+  Undo2,
 } from "lucide-react";
 import { MasteryBadge, SelectablePill } from "@/components/ui/mastery-margin";
 import { ModalDialog } from "@/components/ui/modal-dialog";
@@ -23,6 +24,7 @@ import {
   duplicateQuestionInList,
   moveQuestionInList,
 } from "@/lib/assessments/question-draft";
+import { useCtrlZ } from "@/lib/hooks/use-ctrl-z";
 import { fetchAiWithRetry } from "@/lib/ai/fetch-with-retry";
 import { classifyMasteryBand } from "@/lib/analytics/mastery";
 import { formatDateBR, formatPct } from "@/lib/utils";
@@ -82,6 +84,38 @@ export function DiagnosticWorkspace({
   const [refinePrompt, setRefinePrompt] = useState("");
   const [questionCount, setQuestionCount] = useState(10);
   const [deleteDiagOpen, setDeleteDiagOpen] = useState(false);
+  const [undoStack, setUndoStack] = useState<
+    { label: string; questions: AssessmentQuestionRecord[] }[]
+  >([]);
+
+  function pushQuestionUndo(label: string) {
+    const snapshot = questions.map((q) => ({
+      ...q,
+      options: q.options ? q.options.map((o) => ({ ...o })) : null,
+      rubric: q.rubric
+        ? {
+            ...q.rubric,
+            commonMisconceptions: [...(q.rubric.commonMisconceptions || [])],
+          }
+        : null,
+    }));
+    setUndoStack((prev) => [...prev.slice(-14), { label, questions: snapshot }]);
+  }
+
+  function handleUndoQuestions() {
+    setUndoStack((prev) => {
+      if (prev.length === 0) return prev;
+      const last = prev[prev.length - 1];
+      setQuestions(last.questions);
+      setNoticeMsg(`Ação desfeita: ${last.label}.`);
+      return prev.slice(0, -1);
+    });
+  }
+
+  useCtrlZ(
+    tab === "editor" && !deleteDiagOpen && undoStack.length > 0,
+    handleUndoQuestions
+  );
 
   // Submission review modal state
   const [selectedSubmissionId, setSelectedSubmissionId] = useState<
@@ -257,6 +291,7 @@ export function DiagnosticWorkspace({
 
   function addQuestion(type: "multiple_choice" | "open_ended") {
     if (!diagnostic) return;
+    pushQuestionUndo("questão adicionada");
     setQuestions((prev) => [
       ...prev,
       createBlankQuestion({
@@ -278,14 +313,19 @@ export function DiagnosticWorkspace({
   }
 
   function removeQuestion(id: string) {
+    const idx = questions.findIndex((q) => q.id === id);
+    pushQuestionUndo(`Questão ${idx >= 0 ? idx + 1 : ""} removida`);
+    setNoticeMsg("Questão removida. Clique em Desfazer (ou Ctrl+Z) para voltar.");
     setQuestions((prev) => prev.filter((q) => q.id !== id));
   }
 
   function moveQuestion(id: string, direction: -1 | 1) {
+    pushQuestionUndo("ordem das questões");
     setQuestions((prev) => moveQuestionInList(prev, id, direction));
   }
 
   function duplicateQuestion(id: string) {
+    pushQuestionUndo("questão duplicada");
     setQuestions((prev) => duplicateQuestionInList(prev, id));
   }
 
@@ -476,9 +516,19 @@ export function DiagnosticWorkspace({
       {noticeMsg || busyMsg ? (
         <div
           role="status"
-          className="rounded-xl border border-[var(--hairline-strong)] bg-[var(--bg-card)] px-4 py-3 text-sm text-[var(--ink-primary)]"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--hairline-strong)] bg-[var(--bg-card)] px-4 py-3 text-sm text-[var(--ink-primary)]"
         >
-          {busyMsg || noticeMsg}
+          <span>{busyMsg || noticeMsg}</span>
+          {!busyMsg && undoStack.length > 0 && tab === "editor" ? (
+            <button
+              type="button"
+              onClick={handleUndoQuestions}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800 hover:bg-amber-100"
+            >
+              <Undo2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+              <span>Desfazer (Ctrl+Z)</span>
+            </button>
+          ) : null}
         </div>
       ) : null}
 
@@ -685,6 +735,7 @@ export function DiagnosticWorkspace({
                   onMove={(dir) => moveQuestion(q.id, dir)}
                   onDuplicate={() => duplicateQuestion(q.id)}
                   onRemove={() => removeQuestion(q.id)}
+                  onBeforeReplace={(label) => pushQuestionUndo(label)}
                   onError={setErrorMsg}
                 />
               ))}
@@ -708,6 +759,17 @@ export function DiagnosticWorkspace({
                   <Plus className="h-3.5 w-3.5" strokeWidth={1.5} />
                   <span>Adicionar dissertativa</span>
                 </button>
+                {undoStack.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={handleUndoQuestions}
+                    title="Voltar atrás (Ctrl+Z)"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-50 px-3 text-xs font-medium text-amber-800 hover:bg-amber-100"
+                  >
+                    <Undo2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    <span>Desfazer (Ctrl+Z)</span>
+                  </button>
+                ) : null}
               </div>
               <button
                 type="button"

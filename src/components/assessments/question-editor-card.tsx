@@ -9,6 +9,7 @@ import {
   Eraser,
   Sparkles,
   Trash2,
+  Undo2,
 } from "lucide-react";
 import { MathText } from "@/components/ui/math-text";
 import { QuestionImagePicker } from "@/components/ui/question-image-picker";
@@ -32,7 +33,23 @@ interface QuestionEditorCardProps {
   onMove: (direction: -1 | 1) => void;
   onDuplicate: () => void;
   onRemove: () => void;
+  onBeforeReplace?: (label: string) => void;
   onError?: (message: string) => void;
+}
+
+function cloneQuestionSnapshot(
+  q: AssessmentQuestionRecord
+): AssessmentQuestionRecord {
+  return {
+    ...q,
+    options: q.options ? q.options.map((o) => ({ ...o })) : null,
+    rubric: q.rubric
+      ? {
+          ...q.rubric,
+          commonMisconceptions: [...(q.rubric.commonMisconceptions || [])],
+        }
+      : null,
+  };
 }
 
 export function QuestionEditorCard({
@@ -46,18 +63,29 @@ export function QuestionEditorCard({
   onMove,
   onDuplicate,
   onRemove,
+  onBeforeReplace,
   onError,
 }: QuestionEditorCardProps) {
   const [aiOpen, setAiOpen] = useState(false);
   const [aiInstruction, setAiInstruction] = useState("");
   const [regenerating, setRegenerating] = useState(false);
+  const [cardUndoSnapshot, setCardUndoSnapshot] =
+    useState<AssessmentQuestionRecord | null>(null);
 
   const matchedTopic = q.topic_id
     ? topics.find((t) => t.id === q.topic_id) || null
     : null;
 
+  function handleUndoCard() {
+    if (!cardUndoSnapshot) return;
+    onUpdate(cloneQuestionSnapshot(cardUndoSnapshot));
+    setCardUndoSnapshot(null);
+  }
+
   function handleSwitchType(nextType: QuestionType) {
     if (nextType === q.question_type) return;
+    setCardUndoSnapshot(cloneQuestionSnapshot(q));
+    onBeforeReplace?.("Tipo da questão alterado");
     if (nextType === "multiple_choice") {
       onUpdate({
         question_type: "multiple_choice",
@@ -87,6 +115,8 @@ export function QuestionEditorCard({
   }
 
   function handleResetForManualRewrite() {
+    setCardUndoSnapshot(cloneQuestionSnapshot(q));
+    onBeforeReplace?.(`Questão ${index + 1} limpa para edição manual`);
     if (q.question_type === "multiple_choice") {
       onUpdate({
         prompt: "",
@@ -149,6 +179,8 @@ export function QuestionEditorCard({
       }
 
       const nextQ = data.question;
+      setCardUndoSnapshot(cloneQuestionSnapshot(q));
+      onBeforeReplace?.(`Questão ${index + 1} refeita com IA`);
       onUpdate({
         question_type: nextQ.questionType,
         bloom_level: nextQ.bloomLevel,
@@ -269,6 +301,18 @@ export function QuestionEditorCard({
             <Eraser className="h-3 w-3" strokeWidth={1.5} />
             <span>Na mão</span>
           </button>
+          {cardUndoSnapshot ? (
+            <button
+              type="button"
+              onClick={handleUndoCard}
+              title="Voltar à versão anterior desta questão (Desfazer)"
+              aria-label="Desfazer alteração nesta questão"
+              className="inline-flex h-7 items-center gap-1 rounded border border-amber-500/40 bg-amber-50 px-2 text-[11px] font-medium text-amber-800 hover:bg-amber-100"
+            >
+              <Undo2 className="h-3 w-3" strokeWidth={1.75} />
+              <span>Desfazer</span>
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={() => setAiOpen((v) => !v)}

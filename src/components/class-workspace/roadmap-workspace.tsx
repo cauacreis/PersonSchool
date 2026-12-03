@@ -16,12 +16,14 @@ import {
   RotateCcw,
   Save,
   Trash2,
+  Undo2,
 } from "lucide-react";
 import { SelectablePill } from "@/components/ui/mastery-margin";
 import { ModalDialog } from "@/components/ui/modal-dialog";
 import { FriendlyErrorAlert } from "@/components/ui/friendly-error-alert";
 import { MathText } from "@/components/ui/math-text";
 import { fetchAiWithRetry } from "@/lib/ai/fetch-with-retry";
+import { useCtrlZ } from "@/lib/hooks/use-ctrl-z";
 import {
   downloadTextFile,
   EMPHASIS_LABELS,
@@ -35,6 +37,7 @@ import type {
   LessonEmphasis,
   LessonPlanContent,
   LessonRecord,
+  LessonStatus,
   LessonType,
   MasteryReport,
   RoadmapUnitRecord,
@@ -198,6 +201,63 @@ export function RoadmapWorkspace({
     null
   );
   const [clearRoadmapOpen, setClearRoadmapOpen] = useState(false);
+  const [undoSnapshot, setUndoSnapshot] = useState<{
+    label: string;
+    units: RoadmapUnitRecord[];
+    lessons: LessonRecord[];
+    selectedLessonId: string | null;
+    restoreLessonsContent: {
+      id: string;
+      status: LessonStatus;
+      teacherNotes: string;
+      planContent: LessonPlanContent | null;
+    }[];
+  } | null>(null);
+
+  async function handleUndoRoadmap() {
+    if (!undoSnapshot) return;
+    const snap = undoSnapshot;
+    setUndoSnapshot(null);
+    setUnits(snap.units);
+    setLessons(snap.lessons);
+    setSelectedLessonId(snap.selectedLessonId);
+
+    const needsStructureSync =
+      snap.units.length !== units.length ||
+      snap.lessons.length !== lessons.length ||
+      snap.restoreLessonsContent.length > 1;
+
+    if (needsStructureSync) {
+      await handleSaveStructure(snap.units, snap.lessons);
+    }
+
+    for (const item of snap.restoreLessonsContent) {
+      await fetch(`/api/lessons/${item.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          status: item.status,
+          teacherNotes: item.teacherNotes,
+          planContent: item.planContent,
+        }),
+      });
+    }
+
+    setLessons(snap.lessons);
+    setNoticeMsg(`Ação desfeita: ${snap.label}.`);
+    router.refresh();
+  }
+
+  useCtrlZ(
+    Boolean(undoSnapshot) &&
+      !deleteLessonTarget &&
+      !deleteUnitTarget &&
+      !clearPlanTarget &&
+      !clearRoadmapOpen,
+    () => {
+      void handleUndoRoadmap();
+    }
+  );
 
   async function copyToClipboard(key: string, text: string) {
     try {
@@ -359,7 +419,25 @@ export function RoadmapWorkspace({
 
   async function handleConfirmDeleteLesson() {
     if (!deleteLessonTarget) return;
-    const lessonId = deleteLessonTarget.id;
+    const removed = deleteLessonTarget;
+    setUndoSnapshot({
+      label: `Aula "${removed.title}" excluída`,
+      units: units.map((u) => ({ ...u })),
+      lessons: lessons.map((l) => ({ ...l })),
+      selectedLessonId,
+      restoreLessonsContent: removed.plan_content
+        ? [
+            {
+              id: removed.id,
+              status: removed.status,
+              teacherNotes: removed.teacher_notes,
+              planContent: removed.plan_content,
+            },
+          ]
+        : [],
+    });
+
+    const lessonId = removed.id;
     const nextLessons = lessons
       .filter((l) => l.id !== lessonId)
       .map((l, i) => ({ ...l, lesson_number: i + 1 }));
@@ -369,6 +447,9 @@ export function RoadmapWorkspace({
     }
     setDeleteLessonTarget(null);
     await handleSaveStructure(units, nextLessons);
+    setNoticeMsg(
+      `Aula "${removed.title}" removida. Clique em Desfazer (ou Ctrl+Z) para restaurar.`
+    );
   }
 
   async function handleDuplicateLesson(source: LessonRecord) {
@@ -412,10 +493,26 @@ export function RoadmapWorkspace({
 
   async function handleConfirmClearLessonPlan() {
     if (!clearPlanTarget) return;
+    const target = clearPlanTarget;
+    const prevSnapshot = {
+      label: `plano da aula "${target.title}" limpo`,
+      units: units.map((u) => ({ ...u })),
+      lessons: lessons.map((l) => ({ ...l })),
+      selectedLessonId,
+      restoreLessonsContent: [
+        {
+          id: target.id,
+          status: target.status,
+          teacherNotes: target.teacher_notes,
+          planContent: target.plan_content,
+        },
+      ],
+    };
+
     setBusyMsg("Limpando plano da aula...");
     setErrorMsg(null);
     try {
-      const res = await fetch(`/api/lessons/${clearPlanTarget.id}`, {
+      const res = await fetch(`/api/lessons/${target.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -428,11 +525,14 @@ export function RoadmapWorkspace({
         setErrorMsg(body.error || "Não foi possível limpar o plano da aula.");
         return;
       }
+      setUndoSnapshot(prevSnapshot);
       setLessons((prev) =>
-        prev.map((l) => (l.id === clearPlanTarget.id ? body.lesson : l))
+        prev.map((l) => (l.id === target.id ? body.lesson : l))
       );
       setClearPlanTarget(null);
-      setNoticeMsg("Conteúdo da aula limpo. Agora você pode regerar do zero.");
+      setNoticeMsg(
+        "Conteúdo da aula limpo. Clique em Desfazer (ou Ctrl+Z) para recuperar."
+      );
       router.refresh();
     } finally {
       setBusyMsg(null);
@@ -459,6 +559,23 @@ export function RoadmapWorkspace({
   async function handleConfirmDeleteUnit() {
     if (!deleteUnitTarget) return;
     const unitId = deleteUnitTarget.id;
+    const removedUnitTitle = deleteUnitTarget.title;
+    const unitLessonsWithPlan = lessons.filter(
+      (l) => l.unit_id === unitId && l.plan_content
+    );
+    setUndoSnapshot({
+      label: `Unidade "${removedUnitTitle}" excluída`,
+      units: units.map((u) => ({ ...u })),
+      lessons: lessons.map((l) => ({ ...l })),
+      selectedLessonId,
+      restoreLessonsContent: unitLessonsWithPlan.map((l) => ({
+        id: l.id,
+        status: l.status,
+        teacherNotes: l.teacher_notes,
+        planContent: l.plan_content,
+      })),
+    });
+
     const nextUnits = units
       .filter((u) => u.id !== unitId)
       .map((u, idx) => ({ ...u, order_index: idx }));
@@ -475,9 +592,26 @@ export function RoadmapWorkspace({
     }
     setDeleteUnitTarget(null);
     await handleSaveStructure(nextUnits, nextLessons);
+    setNoticeMsg(
+      `Unidade "${removedUnitTitle}" removida. Clique em Desfazer (ou Ctrl+Z) para restaurar.`
+    );
   }
 
   async function handleConfirmClearRoadmap() {
+    const prevSnapshot = {
+      label: "plano de aulas completo excluído",
+      units: units.map((u) => ({ ...u })),
+      lessons: lessons.map((l) => ({ ...l })),
+      selectedLessonId,
+      restoreLessonsContent: lessons
+        .filter((l) => l.plan_content)
+        .map((l) => ({
+          id: l.id,
+          status: l.status,
+          teacherNotes: l.teacher_notes,
+          planContent: l.plan_content,
+        })),
+    };
     setBusyMsg("Removendo plano de aulas completo...");
     setErrorMsg(null);
     try {
@@ -491,11 +625,14 @@ export function RoadmapWorkspace({
         );
         return;
       }
+      setUndoSnapshot(prevSnapshot);
       setUnits([]);
       setLessons([]);
       setSelectedLessonId(null);
       setClearRoadmapOpen(false);
-      setNoticeMsg("Plano de aulas completo removido. Você pode gerar um novo.");
+      setNoticeMsg(
+        "Plano de aulas completo removido. Você pode desfazer (Ctrl+Z) ou gerar um novo."
+      );
       router.refresh();
     } finally {
       setBusyMsg(null);
@@ -738,14 +875,27 @@ export function RoadmapWorkspace({
           </div>
         ) : null}
 
-        <button
-          type="button"
-          disabled={Boolean(busyMsg)}
-          onClick={handleGenerateRoadmap}
-          className="mt-6 inline-flex h-11 items-center gap-2 rounded-lg bg-[var(--accent)] px-5 text-sm font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-60"
-        >
-          {busyMsg ? busyMsg : "Gerar plano de aulas"}
-        </button>
+        <div className="mt-6 flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            disabled={Boolean(busyMsg)}
+            onClick={handleGenerateRoadmap}
+            className="inline-flex h-11 items-center gap-2 rounded-lg bg-[var(--accent)] px-5 text-sm font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-60"
+          >
+            {busyMsg ? busyMsg : "Gerar plano de aulas"}
+          </button>
+          {undoSnapshot ? (
+            <button
+              type="button"
+              disabled={Boolean(busyMsg)}
+              onClick={() => void handleUndoRoadmap()}
+              className="inline-flex h-11 items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-50 px-4 text-sm font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-60"
+            >
+              <Undo2 className="h-4 w-4" strokeWidth={1.75} />
+              <span>Desfazer exclusão (Ctrl+Z)</span>
+            </button>
+          ) : null}
+        </div>
       </div>
     );
   }
@@ -894,12 +1044,22 @@ export function RoadmapWorkspace({
         <FriendlyErrorAlert message={errorMsg} />
       ) : null}
 
-      {busyMsg || noticeMsg ? (
+      {busyMsg || noticeMsg || undoSnapshot ? (
         <div
           role="status"
-          className="rounded-xl border border-[var(--hairline-strong)] bg-[var(--bg-card)] px-4 py-3 text-sm text-[var(--ink-primary)]"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--hairline-strong)] bg-[var(--bg-card)] px-4 py-3 text-sm text-[var(--ink-primary)]"
         >
-          {busyMsg || noticeMsg}
+          <span>{busyMsg || noticeMsg || undoSnapshot?.label}</span>
+          {!busyMsg && undoSnapshot ? (
+            <button
+              type="button"
+              onClick={() => void handleUndoRoadmap()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800 hover:bg-amber-100"
+            >
+              <Undo2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+              <span>Desfazer (Ctrl+Z)</span>
+            </button>
+          ) : null}
         </div>
       ) : null}
 

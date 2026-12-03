@@ -1,0 +1,934 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Rascunho — Planos e Créditos | PersonSchool</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Newsreader:opsz,wght@6..72,400;6..72,500&display=swap"
+    rel="stylesheet"
+  />
+  <style>
+    :root {
+      --bg-page: #f7f4ee;
+      --bg-card: #fdfbf7;
+      --bg-surface: #ffffff;
+      --bg-raised: #efe9df;
+      --ink-primary: #1f1b16;
+      --ink-secondary: #5e554a;
+      --ink-muted: #7b7266;
+      --hairline: rgba(31, 27, 22, 0.09);
+      --hairline-strong: rgba(31, 27, 22, 0.16);
+      --accent: #14534b;
+      --accent-hover: #0f403a;
+      --accent-soft: #e6f0ee;
+      --ok: #1e7e54;
+      --ok-soft: #e8f5ee;
+      --warn: #b7791f;
+      --warn-soft: #fbf3e3;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg-page);
+      color: var(--ink-primary);
+      font-family: "Instrument Sans", system-ui, -apple-system, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      line-height: 1.5;
+    }
+    .font-editorial { font-family: "Newsreader", Georgia, serif; }
+    .font-mono { font-family: "JetBrains Mono", ui-monospace, monospace; font-variant-numeric: tabular-nums; }
+
+    .container {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 0 20px;
+    }
+
+    /* Top bar */
+    .draft-banner {
+      background: #1f1b16;
+      color: #f7f4ee;
+      font-size: 12px;
+      padding: 8px 16px;
+      text-align: center;
+    }
+    .draft-banner strong { color: #8ad6c9; }
+
+    header.topbar {
+      border-bottom: 1px solid var(--hairline);
+      background: rgba(253, 251, 247, 0.92);
+      backdrop-filter: blur(8px);
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+    .topbar-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      height: 64px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 600;
+      font-size: 17px;
+      color: var(--ink-primary);
+      text-decoration: none;
+    }
+    .brand-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 999px;
+      background: var(--accent);
+    }
+    .wallet-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      border: 1px solid var(--hairline-strong);
+      background: var(--bg-surface);
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 13px;
+    }
+    .wallet-pill .badge {
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+    }
+
+    /* Hero */
+    .hero {
+      padding: 44px 0 28px;
+      text-align: center;
+    }
+    .eyebrow {
+      display: inline-block;
+      background: var(--accent-soft);
+      color: var(--accent);
+      border: 1px solid rgba(20, 83, 75, 0.2);
+      border-radius: 999px;
+      padding: 4px 12px;
+      font-size: 12px;
+      font-weight: 500;
+    }
+    h1.hero-title {
+      font-family: "Newsreader", Georgia, serif;
+      font-weight: 400;
+      font-size: clamp(30px, 4.4vw, 46px);
+      line-height: 1.15;
+      margin: 14px auto 12px;
+      max-width: 780px;
+    }
+    p.hero-sub {
+      color: var(--ink-secondary);
+      max-width: 650px;
+      margin: 0 auto 24px;
+      font-size: 16px;
+    }
+
+    .mode-switch {
+      display: inline-flex;
+      padding: 4px;
+      background: var(--bg-raised);
+      border: 1px solid var(--hairline);
+      border-radius: 12px;
+      gap: 4px;
+    }
+    .mode-btn {
+      border: 0;
+      background: transparent;
+      color: var(--ink-secondary);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      padding: 8px 16px;
+      border-radius: 9px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .mode-btn.active {
+      background: var(--bg-surface);
+      color: var(--ink-primary);
+      box-shadow: 0 1px 3px rgba(31, 27, 22, 0.1);
+    }
+
+    /* Section */
+    section { margin: 28px 0 44px; }
+    .section-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    .section-head h2 {
+      font-family: "Newsreader", Georgia, serif;
+      font-weight: 400;
+      font-size: 28px;
+      margin: 0;
+    }
+    .section-head p {
+      margin: 4px 0 0;
+      font-size: 14px;
+      color: var(--ink-secondary);
+    }
+
+    /* Pricing cards */
+    .cards-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 18px;
+    }
+    @media (max-width: 900px) {
+      .cards-3 { grid-template-columns: 1fr; }
+    }
+    .plan-card {
+      background: var(--bg-card);
+      border: 1px solid var(--hairline);
+      border-radius: 18px;
+      padding: 24px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      position: relative;
+      transition: border-color 0.15s ease, transform 0.15s ease;
+    }
+    .plan-card:hover { border-color: var(--hairline-strong); }
+    .plan-card.featured {
+      background: var(--bg-surface);
+      border: 2px solid var(--accent);
+      box-shadow: 0 10px 28px rgba(20, 83, 75, 0.08);
+    }
+    .popular-tag {
+      position: absolute;
+      top: -11px;
+      right: 20px;
+      background: var(--accent);
+      color: #fff;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 10px;
+      border-radius: 999px;
+    }
+    .plan-name { font-size: 17px; font-weight: 600; margin: 0; }
+    .plan-desc { font-size: 13px; color: var(--ink-secondary); margin: 4px 0 16px; }
+    .price-row {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      margin-bottom: 4px;
+    }
+    .price-val { font-size: 34px; font-weight: 600; letter-spacing: -0.02em; }
+    .price-unit { font-size: 12px; color: var(--ink-muted); }
+    .credits-box {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--bg-raised);
+      border-radius: 8px;
+      padding: 5px 10px;
+      font-size: 13px;
+      font-weight: 500;
+      margin: 8px 0 16px;
+    }
+    .plan-card.featured .credits-box {
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    ul.check-list {
+      list-style: none;
+      padding: 0;
+      margin: 0 0 20px;
+      display: grid;
+      gap: 8px;
+      font-size: 13px;
+      color: var(--ink-secondary);
+    }
+    ul.check-list li::before {
+      content: "✓";
+      color: var(--ok);
+      font-weight: 700;
+      margin-right: 8px;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      height: 42px;
+      padding: 0 18px;
+      border-radius: 10px;
+      font-family: inherit;
+      font-size: 14px;
+      font-weight: 500;
+      cursor: pointer;
+      border: 1px solid var(--hairline-strong);
+      background: var(--bg-surface);
+      color: var(--ink-primary);
+      transition: all 0.15s ease;
+    }
+    .btn:hover { background: var(--bg-raised); }
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    .btn-primary:hover { background: var(--accent-hover); }
+    .btn-sm { height: 34px; padding: 0 12px; font-size: 12px; border-radius: 8px; }
+
+    /* Simulator & Free banner */
+    .split-2 {
+      display: grid;
+      grid-template-columns: 1.05fr 0.95fr;
+      gap: 18px;
+    }
+    @media (max-width: 900px) {
+      .split-2 { grid-template-columns: 1fr; }
+    }
+    .surface-box {
+      background: var(--bg-card);
+      border: 1px solid var(--hairline);
+      border-radius: 18px;
+      padding: 22px;
+    }
+    .action-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 12px;
+      border: 1px solid var(--hairline);
+      background: var(--bg-surface);
+      border-radius: 12px;
+      margin-top: 8px;
+    }
+    .action-title { font-size: 13px; font-weight: 500; }
+    .action-sub { font-size: 11px; color: var(--ink-muted); }
+
+    .free-pill {
+      display: inline-block;
+      background: var(--ok-soft);
+      color: var(--ok);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+    }
+
+    /* Business section */
+    .business-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--hairline-strong);
+      border-left: 4px solid var(--accent);
+      border-radius: 18px;
+      padding: 28px;
+      display: grid;
+      grid-template-columns: 1fr 1.05fr;
+      gap: 28px;
+    }
+    @media (max-width: 920px) {
+      .business-card { grid-template-columns: 1fr; }
+    }
+    .form-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+    @media (max-width: 560px) {
+      .form-grid { grid-template-columns: 1fr; }
+    }
+    .full { grid-column: 1 / -1; }
+    label {
+      display: block;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--ink-secondary);
+      margin-bottom: 4px;
+    }
+    input, select, textarea {
+      width: 100%;
+      border: 1px solid var(--hairline-strong);
+      background: var(--bg-card);
+      color: var(--ink-primary);
+      border-radius: 9px;
+      padding: 9px 11px;
+      font-family: inherit;
+      font-size: 13px;
+    }
+    input:focus, select:focus, textarea:focus {
+      outline: 2px solid var(--accent);
+      outline-offset: 1px;
+    }
+    .estimate-box {
+      background: var(--accent-soft);
+      border: 1px solid rgba(20, 83, 75, 0.25);
+      border-radius: 12px;
+      padding: 12px 14px;
+      font-size: 13px;
+    }
+
+    /* FAQ */
+    details.faq {
+      background: var(--bg-card);
+      border: 1px solid var(--hairline);
+      border-radius: 14px;
+      padding: 14px 18px;
+      margin-bottom: 10px;
+    }
+    details.faq summary {
+      cursor: pointer;
+      font-weight: 500;
+      font-size: 14px;
+      list-style: none;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    details.faq summary::after {
+      content: "+";
+      font-size: 18px;
+      color: var(--ink-muted);
+    }
+    details.faq[open] summary::after { content: "–"; }
+    details.faq p {
+      margin: 10px 0 0;
+      font-size: 13px;
+      color: var(--ink-secondary);
+    }
+
+    /* Modal Pix */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(31, 27, 22, 0.5);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 50;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      background: var(--bg-card);
+      border: 1px solid var(--hairline-strong);
+      border-radius: 18px;
+      max-width: 440px;
+      width: 100%;
+      padding: 24px;
+      box-shadow: 0 20px 44px rgba(31, 27, 22, 0.22);
+    }
+    .qr-sim {
+      width: 150px;
+      height: 150px;
+      margin: 14px auto;
+      background: #fff;
+      border: 1px solid var(--hairline-strong);
+      border-radius: 12px;
+      padding: 10px;
+      display: grid;
+      place-items: center;
+    }
+    .toast {
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      background: #1f1b16;
+      color: #fff;
+      padding: 10px 16px;
+      border-radius: 10px;
+      font-size: 13px;
+      display: none;
+      z-index: 60;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.2);
+    }
+    .toast.show { display: block; }
+  </style>
+</head>
+<body>
+  <div class="draft-banner">
+    <strong>RASCUNHO DE INTERFACE</strong> · Arquivo isolado em <code>rascunho/frontend/planos/</code> (não publicado em produção) — simule cliques, créditos, Pix e orçamento Business.
+  </div>
+
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a href="#" class="brand">
+        <span class="brand-dot"></span>
+        <span>PersonSchool</span>
+      </a>
+
+      <div class="wallet-pill">
+        <span style="color: var(--ink-secondary);">Seu saldo simulado:</span>
+        <span class="badge font-mono" id="walletDisplay">15,0 créditos</span>
+        <button class="btn btn-sm" type="button" onclick="resetWallet()">Resetar</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="hero">
+      <span class="eyebrow">Sem mensalidade · Sem cobrança nas férias</span>
+      <h1 class="hero-title">
+        Pague só pelos créditos que usar — ou ative o banco da sua escola
+      </h1>
+      <p class="hero-sub">
+        Comece grátis para experimentar a IA e aplicar provas objetivas sem custo. Quando quiser gerar mais aulas, planos e correções dissertativas, recarregue via Pix com créditos válidos por 12 meses.
+      </p>
+
+      <div class="mode-switch" role="tablist" aria-label="Público">
+        <button class="mode-btn active" id="tabProf" type="button" onclick="scrollToSection('professores', this)">
+          Para Professores (Créditos Pix)
+        </button>
+        <button class="mode-btn" id="tabBiz" type="button" onclick="scrollToSection('business', this)">
+          Para Escolas e Redes (Business)
+        </button>
+      </div>
+    </div>
+
+    <!-- MODELO 1: PACOTES DE CRÉDITOS -->
+    <section id="professores">
+      <div class="section-head">
+        <div>
+          <h2>Pacotes de Créditos (Modelo 1)</h2>
+          <p>Compra avulsa via Pix ou cartão · Créditos não expiram no mês (validade de 12 meses).</p>
+        </div>
+        <span class="free-pill">Conta nova já ganha 15 créditos grátis</span>
+      </div>
+
+      <div class="cards-3">
+        <!-- Express -->
+        <article class="plan-card">
+          <div>
+            <h3 class="plan-name">Recarga Express</h3>
+            <p class="plan-desc">Para resolver uma semana corrida ou montar uma prova amanhã.</p>
+            <div class="price-row">
+              <span class="price-val font-mono">R$ 19</span>
+              <span class="price-unit">pagamento único</span>
+            </div>
+            <div class="credits-box font-mono">
+              50 créditos · R$ 0,38/crédito
+            </div>
+            <ul class="check-list">
+              <li>Até <strong>25 aulas avulsas rápidas</strong> com exercícios</li>
+              <li>Ou ~10 aulas rápidas + 4 diagnósticos + correções</li>
+              <li>Exportação limpa em Word (.docx) e PDF A4</li>
+              <li>Auditoria anti-erro automática inclusa nas questões</li>
+            </ul>
+          </div>
+          <button class="btn" type="button" onclick="openPixModal('Recarga Express', 50, 'R$ 19,00')">
+            Recarregar com Pix →
+          </button>
+        </article>
+
+        <!-- Semestre -->
+        <article class="plan-card featured">
+          <span class="popular-tag">Melhor custo-benefício</span>
+          <div>
+            <h3 class="plan-name">Pacote Semestre</h3>
+            <p class="plan-desc">O preferido de quem conduz de 2 a 4 turmas no semestre.</p>
+            <div class="price-row">
+              <span class="price-val font-mono">R$ 49</span>
+              <span class="price-unit">pagamento único</span>
+            </div>
+            <div class="credits-box font-mono">
+              160 créditos · R$ 0,31/crédito
+            </div>
+            <ul class="check-list">
+              <li>Planos completos do semestre (roadmap + aulas detalhadas)</li>
+              <li>Diagnósticos em 2 etapas anti-cola + Mapa de Lacunas</li>
+              <li>Centenas de correções dissertativas com feedback individual</li>
+              <li>Textos prontos para colar no SIAP / diário de classe</li>
+            </ul>
+          </div>
+          <button class="btn btn-primary" type="button" onclick="openPixModal('Pacote Semestre', 160, 'R$ 49,00')">
+            Escolher Pacote Semestre →
+          </button>
+        </article>
+
+        <!-- Ano Letivo -->
+        <article class="plan-card">
+          <div>
+            <h3 class="plan-name">Pacote Multi-Turmas</h3>
+            <p class="plan-desc">Para professor horista, várias escolas ou o ano letivo todo.</p>
+            <div class="price-row">
+              <span class="price-val font-mono">R$ 99</span>
+              <span class="price-unit">pagamento único</span>
+            </div>
+            <div class="credits-box font-mono">
+              400 créditos · R$ 0,25/crédito
+            </div>
+            <ul class="check-list">
+              <li>Cobre 8 a 10 turmas completas ao longo do ano</li>
+              <li>Todas as provas, listas, revisões e refações por IA</li>
+              <li>Créditos acumulam e duram 12 meses</li>
+              <li>Cabeçalho institucional personalizado no Word e PDF</li>
+            </ul>
+          </div>
+          <button class="btn" type="button" onclick="openPixModal('Pacote Multi-Turmas', 400, 'R$ 99,00')">
+            Recarregar com Pix →
+          </button>
+        </article>
+      </div>
+    </section>
+
+    <!-- SIMULADOR DE CONSUMO + O QUE É GRÁTIS -->
+    <section>
+      <div class="split-2">
+        <div class="surface-box">
+          <h2 class="font-editorial" style="margin:0 0 6px; font-weight:400; font-size:24px;">
+            Simule quanto consome cada ação
+          </h2>
+          <p style="margin:0 0 12px; font-size:13px; color:var(--ink-secondary);">
+            Clique abaixo para testar o desconto no seu saldo simulado lá no topo.
+          </p>
+
+          <div class="action-item">
+            <div>
+              <div class="action-title">Refazer 1 questão com IA + auditoria</div>
+              <div class="action-sub">Troca enunciado, gera alternativas distintas e confere gabarito</div>
+            </div>
+            <button class="btn btn-sm" type="button" onclick="spendCredits(0.5, '1 questão refeita com IA')">
+              Testar (-0,5 créd.)
+            </button>
+          </div>
+
+          <div class="action-item">
+            <div>
+              <div class="action-title">Gerar Aula Avulsa Rápida (5 blocos + lista)</div>
+              <div class="action-sub">Quadro, aula prática, roteiro de slides, SIAP e exercícios</div>
+            </div>
+            <button class="btn btn-sm" type="button" onclick="spendCredits(2, 'Aula avulsa rápida')">
+              Testar (-2 créd.)
+            </button>
+          </div>
+
+          <div class="action-item">
+            <div>
+              <div class="action-title">Gerar Diagnóstico ou Prova completa</div>
+              <div class="action-sub">Com resolução prévia e conferência anti-alucinação</div>
+            </div>
+            <button class="btn btn-sm" type="button" onclick="spendCredits(3, 'Diagnóstico / Prova')">
+              Testar (-3 créd.)
+            </button>
+          </div>
+
+          <div class="action-item">
+            <div>
+              <div class="action-title">Montar Plano do Semestre (Roadmap)</div>
+              <div class="action-sub">Distribui unidades e aulas semanais pelos dados da turma</div>
+            </div>
+            <button class="btn btn-sm" type="button" onclick="spendCredits(4, 'Plano do semestre')">
+              Testar (-4 créd.)
+            </button>
+          </div>
+
+          <div class="action-item">
+            <div>
+              <div class="action-title">Corrigir 10 respostas dissertativas com IA</div>
+              <div class="action-sub">Gera nota pela rubrica + pontos de melhoria para cada aluno</div>
+            </div>
+            <button class="btn btn-sm" type="button" onclick="spendCredits(1, 'Lote de 10 dissertativas')">
+              Testar (-1 créd.)
+            </button>
+          </div>
+        </div>
+
+        <div class="surface-box">
+          <span class="free-pill">Custo zero · Sempre liberado</span>
+          <h2 class="font-editorial" style="margin:10px 0 6px; font-weight:400; font-size:24px;">
+            O que nunca consome créditos
+          </h2>
+          <p style="margin:0 0 14px; font-size:13px; color:var(--ink-secondary);">
+            Mesmo se seu saldo zerar no meio do semestre, suas turmas e provas continuam funcionando:
+          </p>
+          <ul class="check-list" style="font-size:13.5px;">
+            <li>Criar turmas, duplicar turmas/provas/aulas e arquivar turmas antigas</li>
+            <li>Editar qualquer questão manualmente ("Na mão") e desfazer com Ctrl+Z</li>
+            <li>Aplicar provas e diagnósticos online com <strong>questões objetivas</strong> (correção instantânea gratuita para quantos alunos tiver!)</li>
+            <li>Visualizar o Mapa de Lacunas, notas dos alunos e ajustar notas manualmente</li>
+            <li>Imprimir provas, planos de aula e roadmap em PDF A4 ou baixar Markdown</li>
+          </ul>
+          <div style="margin-top:16px; padding:12px 14px; background:var(--warn-soft); border-radius:12px; font-size:12.5px; color:#6b4710;">
+            <strong>Compromisso com o aluno:</strong> se seus créditos acabarem durante uma prova online, os alunos <em>nunca</em> são travados — eles continuam enviando normalmente e você decide quando rodar a correção dissertativa.
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PLANO BUSINESS / SOB CONSULTA -->
+    <section id="business">
+      <div class="business-card">
+        <div>
+          <span class="eyebrow">Escolas, Cursinhos, Faculdades e Redes</span>
+          <h2 class="font-editorial" style="margin:12px 0 8px; font-weight:400; font-size:32px; line-height:1.18;">
+            Plano Business — Banco de Créditos Institucional
+          </h2>
+          <p style="color:var(--ink-secondary); font-size:14px; margin:0 0 18px;">
+            Para instituições que querem equipar toda a equipe docente com 1 contrato único, faturamento PJ e padronização pedagógica.
+          </p>
+
+          <ul class="check-list" style="font-size:13.5px;">
+            <li><strong>Banco de créditos compartilhado</strong> entre todos os professores</li>
+            <li><strong>Limites/cotas por docente</strong> gerenciados pela coordenação</li>
+            <li><strong>Cabeçalho oficial da escola</strong> automático em todos os .docx e PDFs</li>
+            <li><strong>Painel da coordenação</strong> com visão das lacunas por série e turma</li>
+            <li><strong>Nota Fiscal, boleto faturado ou empenho</strong> + contrato semestral/anual</li>
+            <li><strong>Treinamento ao vivo (onboarding)</strong> para a equipe pedagógica</li>
+          </ul>
+
+          <div style="margin-top:18px; padding:14px; background:var(--bg-card); border:1px solid var(--hairline); border-radius:12px; font-size:12.5px; color:var(--ink-secondary);">
+            💡 <strong>Quer testar antes na escola?</strong> Liberamos um piloto controlado de 15 dias para 3 professores avaliarem o fluxo com uma turma real antes da contratação.
+          </div>
+        </div>
+
+        <form class="surface-box" style="background:var(--bg-card);" onsubmit="submitBusiness(event)">
+          <h3 style="margin:0 0 4px; font-size:17px;">Solicitar proposta sob medida</h3>
+          <p style="margin:0 0 14px; font-size:12.5px; color:var(--ink-muted);">
+            Preencha os dados da instituição para calcularmos o pacote ideal:
+          </p>
+
+          <div class="form-grid">
+            <div>
+              <label for="bizName">Seu nome e cargo</label>
+              <input id="bizName" type="text" required placeholder="Ex: Ana Paula · Coordenadora" />
+            </div>
+            <div>
+              <label for="bizOrg">Nome da escola / rede</label>
+              <input id="bizOrg" type="text" required placeholder="Ex: Colégio Horizonte" />
+            </div>
+
+            <div>
+              <label for="bizType">Tipo de instituição</label>
+              <select id="bizType" onchange="updateBusinessEstimate()">
+                <option value="particular">Escola Particular</option>
+                <option value="cursinho">Cursinho / Preparatório</option>
+                <option value="rede">Rede Privada (várias unidades)</option>
+                <option value="publica">Escola Pública / Secretaria (SIAP)</option>
+                <option value="superior">Faculdade / Ensino Técnico</option>
+              </select>
+            </div>
+            <div>
+              <label for="bizTeachers">Quantos utilizadores (professores)</label>
+              <select id="bizTeachers" onchange="updateBusinessEstimate()">
+                <option value="10">Até 15 professores</option>
+                <option value="35">16 a 50 professores</option>
+                <option value="120">51 a 150 professores</option>
+                <option value="300">Mais de 150 professores</option>
+              </select>
+            </div>
+
+            <div>
+              <label for="bizStudents">Tamanho aproximado (alunos ativos)</label>
+              <select id="bizStudents" onchange="updateBusinessEstimate()">
+                <option value="250">Até 300 alunos</option>
+                <option value="700">300 a 1.000 alunos</option>
+                <option value="2500">1.000 a 5.000 alunos</option>
+                <option value="6000">Acima de 5.000 alunos</option>
+              </select>
+            </div>
+            <div>
+              <label for="bizUsage">Intensidade de uso esperada</label>
+              <select id="bizUsage" onchange="updateBusinessEstimate()">
+                <option value="leve">Planejamento + Aulas rápidas + SIAP</option>
+                <option value="medio" selected>Planejamento + Provas + Diagnósticos</option>
+                <option value="intenso">Ciclo completo + Correção IA em escala</option>
+              </select>
+            </div>
+
+            <div class="full">
+              <label for="bizContact">WhatsApp ou E-mail institucional</label>
+              <input id="bizContact" type="text" required placeholder="Ex: (11) 99999-9999 ou coordenacao@escola.com.br" />
+            </div>
+
+            <div class="full estimate-box" id="bizEstimateBox">
+              Estimativa de formato: <strong>Escola Pequena</strong> · Pool sugerido de <strong>1.500 créditos/semestre</strong> · Faixa indicativa a confirmar na proposta: <strong>R$ 299–390/mês</strong> (ou desconto no semestral).
+            </div>
+
+            <div class="full">
+              <label for="bizNotes">Necessidades extras (opcional)</label>
+              <textarea id="bizNotes" rows="2" placeholder="Ex: Precisamos de NF, treinamento da equipe em fevereiro e padrão de cabeçalho único."></textarea>
+            </div>
+
+            <div class="full">
+              <button class="btn btn-primary" style="width:100%;" type="submit">
+                Enviar e solicitar contato / proposta →
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <!-- FAQ -->
+    <section style="max-width:780px; margin: 0 auto 56px;">
+      <h2 class="font-editorial" style="font-size:26px; font-weight:400; margin-bottom:14px;">
+        Dúvidas frequentes (para validar com professores)
+      </h2>
+      <details class="faq" open>
+        <summary>Se eu não usar tudo nas férias de julho ou dezembro, eu perco os créditos?</summary>
+        <p>Não. Os pacotes avulsos têm validade de 12 meses a partir da compra, sem cobrança recorrente no cartão durante as férias.</p>
+      </details>
+      <details class="faq">
+        <summary>Se a IA falhar ou demorar para responder, gasta meus créditos mesmo assim?</summary>
+        <p>Nunca. O crédito só é descontado depois que o material é gerado, validado e salvo na sua conta.</p>
+      </details>
+      <details class="faq">
+        <summary>Quantos alunos podem responder uma prova sem eu gastar créditos extras?</summary>
+        <p>Para questões objetivas (A, B, C, D), não há limite nem consumo de créditos. Você só usa créditos ao acionar a IA para corrigir respostas escritas/dissertativas.</p>
+      </details>
+    </section>
+  </main>
+
+  <!-- MODAL PIX SIMULADO -->
+  <div class="modal-backdrop" id="pixModal" aria-hidden="true">
+    <div class="modal">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <h3 style="margin:0; font-size:18px;" id="pixTitle">Recarga via Pix</h3>
+        <button class="btn btn-sm" type="button" onclick="closePixModal()">Fechar</button>
+      </div>
+      <p style="margin:6px 0 0; font-size:13px; color:var(--ink-secondary);" id="pixSubtitle"></p>
+
+      <div class="qr-sim" aria-label="QR Code Pix simulado">
+        <svg viewBox="0 0 100 100" width="120" height="120" fill="#1f1b16">
+          <rect x="6" y="6" width="26" height="26" fill="none" stroke="#1f1b16" stroke-width="5"/>
+          <rect x="13" y="13" width="12" height="12"/>
+          <rect x="68" y="6" width="26" height="26" fill="none" stroke="#1f1b16" stroke-width="5"/>
+          <rect x="75" y="13" width="12" height="12"/>
+          <rect x="6" y="68" width="26" height="26" fill="none" stroke="#1f1b16" stroke-width="5"/>
+          <rect x="13" y="75" width="12" height="12"/>
+          <rect x="42" y="12" width="8" height="8"/><rect x="54" y="20" width="8" height="8"/>
+          <rect x="42" y="38" width="16" height="16"/><rect x="16" y="44" width="12" height="8"/>
+          <rect x="68" y="46" width="10" height="10"/><rect x="82" y="54" width="10" height="10"/>
+          <rect x="44" y="68" width="10" height="10"/><rect x="64" y="72" width="14" height="14"/>
+          <rect x="82" y="82" width="10" height="10"/>
+        </svg>
+      </div>
+
+      <p style="font-size:11.5px; color:var(--ink-muted); text-align:center; margin:0 0 14px;">
+        Protótipo visual — compensação real prevista via Mercado Pago (0,99%) ou Asaas.
+      </p>
+
+      <div style="display:grid; gap:8px;">
+        <button class="btn btn-primary" type="button" onclick="confirmSimulatedPix()">
+          Simular pagamento Pix aprovado ✓
+        </button>
+        <button class="btn" type="button" onclick="copyFakePix()">
+          Copiar código Pix (simulado)
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toastBox"></div>
+
+  <script>
+    let walletCredits = 15;
+    let pendingPack = { name: "", credits: 0, price: "" };
+
+    function renderWallet() {
+      const formatted = Number.isInteger(walletCredits)
+        ? `${walletCredits} créditos`
+        : `${walletCredits.toFixed(1).replace(".", ",")} créditos`;
+      document.getElementById("walletDisplay").textContent = formatted;
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById("toastBox");
+      el.textContent = msg;
+      el.classList.add("show");
+      clearTimeout(window.__toastTimer);
+      window.__toastTimer = setTimeout(() => el.classList.remove("show"), 3200);
+    }
+
+    function spendCredits(amount, label) {
+      if (walletCredits < amount) {
+        showToast("Saldo simulado insuficiente! Teste recarregar via Pix acima.");
+        return;
+      }
+      walletCredits = Math.round((walletCredits - amount) * 10) / 10;
+      renderWallet();
+      showToast(`-${amount} créd. usados em "${label}". Restam ${walletCredits} créditos.`);
+    }
+
+    function resetWallet() {
+      walletCredits = 15;
+      renderWallet();
+      showToast("Saldo simulado reiniciado para 15 créditos grátis.");
+    }
+
+    function scrollToSection(id, btn) {
+      document.querySelectorAll(".mode-btn").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      document.getElementById(id).scrollIntoView({ behavior: "smooth" });
+    }
+
+    function openPixModal(name, credits, price) {
+      pendingPack = { name, credits, price };
+      document.getElementById("pixTitle").textContent = `${name} — ${price}`;
+      document.getElementById("pixSubtitle").textContent =
+        `Você receberá +${credits} créditos válidos por 12 meses imediatamente após o Pix.`;
+      document.getElementById("pixModal").classList.add("open");
+    }
+
+    function closePixModal() {
+      document.getElementById("pixModal").classList.remove("open");
+    }
+
+    function confirmSimulatedPix() {
+      walletCredits += pendingPack.credits;
+      renderWallet();
+      closePixModal();
+      showToast(`Pix simulado aprovado! +${pendingPack.credits} créditos adicionados.`);
+    }
+
+    function copyFakePix() {
+      navigator.clipboard?.writeText("00020126580014BR.GOV.BCB.PIX-PERSONSCHOOL-RASCUNHO");
+      showToast("Código Pix simulado copiado!");
+    }
+
+    function updateBusinessEstimate() {
+      const teachers = Number(document.getElementById("bizTeachers").value);
+      const students = Number(document.getElementById("bizStudents").value);
+      const usage = document.getElementById("bizUsage").value;
+      const mult = usage === "intenso" ? 1.4 : usage === "leve" ? 0.75 : 1;
+
+      let tier = "Escola Pequena / Cursinho";
+      let basePool = 1500;
+      let priceHint = "R$ 299–390/mês";
+
+      if (teachers > 150 || students > 4000) {
+        tier = "Rede / Secretaria de Ensino";
+        basePool = 20000;
+        priceHint = "A partir de R$ 1.800+/mês (sob contrato anual/empenho)";
+      } else if (teachers > 15 || students > 350) {
+        tier = "Escola Média";
+        basePool = 5000;
+        priceHint = "R$ 650–850/mês (ou R$ 3.900/semestre)";
+      }
+
+      const suggestedPool = Math.round((basePool * mult) / 100) * 100;
+      document.getElementById("bizEstimateBox").innerHTML =
+        `Estimativa de porte: <strong>${tier}</strong> · Pool sugerido: <strong>${suggestedPool.toLocaleString("pt-BR")} créditos/semestre</strong> · Referência interna: <strong>${priceHint}</strong>.`;
+    }
+
+    function submitBusiness(e) {
+      e.preventDefault();
+      const org = document.getElementById("bizOrg").value.trim();
+      showToast(`Solicitação simulada registrada para "${org}"! Em produção, irá para seu CRM/WhatsApp.`);
+      e.target.reset();
+      updateBusinessEstimate();
+    }
+  </script>
+</body>
+</html>

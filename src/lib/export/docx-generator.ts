@@ -15,6 +15,10 @@ import {
 } from "docx";
 import type { InstitutionalHeaderData } from "@/lib/supabase/profile-header";
 import {
+  formatMathReadableFallback,
+  parseMathSegments,
+} from "@/lib/math/format-math";
+import {
   ASSESSMENT_TYPE_LABELS,
   EMPHASIS_LABELS,
   LESSON_TYPE_LABELS,
@@ -37,60 +41,18 @@ const BORDER_HEX = "D4D4D4";
 const INK_PRIMARY_HEX = "1F1B16";
 const INK_MUTED_HEX = "5E554A";
 
-const SUPERSCRIPT_MAP: Record<string, string> = {
-  "0": "⁰",
-  "1": "¹",
-  "2": "²",
-  "3": "³",
-  "4": "⁴",
-  "5": "⁵",
-  "6": "⁶",
-  "7": "⁷",
-  "8": "⁸",
-  "9": "⁹",
-  "-": "⁻",
-  "+": "⁺",
-};
-
-function toUnicodeSuperscript(raw: string): string {
-  return raw
-    .split("")
-    .map((ch) => SUPERSCRIPT_MAP[ch] ?? ch)
-    .join("");
-}
-
 /**
  * Converte expressões LaTeX comuns em Unicode legível para documentos Word (.docx),
- * evitando comandos crus como \frac ou \times no texto exportado.
+ * preservando cifrões monetários (`R$`) e reparando escapes quebrados de JSON.
  */
 export function formatMathForDocx(raw: string | null | undefined): string {
   if (!raw) return "";
-  return raw
-    .replace(/\$\$([\s\S]+?)\$\$/g, "$1")
-    .replace(/\\\[([\s\S]+?)\\\]/g, "$1")
-    .replace(/\\\(([\s\S]+?)\\\)/g, "$1")
-    .replace(/\$([^$\n]+?)\$/g, "$1")
-    .replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, "($1)/($2)")
-    .replace(/\\sqrt\{([^{}]+)\}/g, "√($1)")
-    .replace(/\\text\{([^{}]+)\}/g, "$1")
-    .replace(/\\times/g, "×")
-    .replace(/\\cdot/g, "·")
-    .replace(/\\div/g, "÷")
-    .replace(/\\pm/g, "±")
-    .replace(/\\leq/g, "≤")
-    .replace(/\\geq/g, "≥")
-    .replace(/\\neq/g, "≠")
-    .replace(/\\approx/g, "≈")
-    .replace(/\\pi/g, "π")
-    .replace(/\\Delta/g, "Δ")
-    .replace(/\\Omega/g, "Ω")
-    .replace(/\\alpha/g, "α")
-    .replace(/\\beta/g, "β")
-    .replace(/\\theta/g, "θ")
-    .replace(/\^\{([0-9+-]+)\}/g, (_m, exp: string) =>
-      toUnicodeSuperscript(exp)
+  const segments = parseMathSegments(raw);
+  return segments
+    .map((seg) =>
+      seg.type === "text" ? seg.content : formatMathReadableFallback(seg.content)
     )
-    .replace(/\^([0-9+-]+)/g, (_m, exp: string) => toUnicodeSuperscript(exp))
+    .join("")
     .replace(/\s+/g, " ")
     .trim();
 }

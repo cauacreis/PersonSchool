@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { repairCorruptedLatex } from "@/lib/math/format-math";
 
 export const TopicCategorySchema = z.enum([
   "prerequisite",
@@ -235,12 +236,18 @@ export function normalizeSingleQuestion(
 ): z.infer<typeof AssessmentQuestionAISchema> {
   const topicIndex = Math.max(0, Math.round(q.topicIndex || 0));
   const points = Math.max(0.5, Math.min(10, Number(q.points) || 1));
+  const prompt = repairCorruptedLatex(q.prompt || "");
 
   if (q.questionType === "multiple_choice") {
-    const opts =
+    const rawOpts =
       Array.isArray(q.options) && q.options.length > 0
         ? q.options
         : [{ label: "Alternativa A", distractorRationale: "Gerada" }];
+    const opts = rawOpts.map((opt) => ({
+      ...opt,
+      label: repairCorruptedLatex(opt.label || ""),
+      distractorRationale: repairCorruptedLatex(opt.distractorRationale || ""),
+    }));
     const idxRaw =
       typeof q.correctOptionIndex === "number" ? q.correctOptionIndex : 0;
     const correctOptionIndex = Math.max(
@@ -249,6 +256,7 @@ export function normalizeSingleQuestion(
     );
     return {
       ...q,
+      prompt,
       topicIndex,
       points,
       options: opts,
@@ -260,17 +268,29 @@ export function normalizeSingleQuestion(
 
   return {
     ...q,
+    prompt,
     topicIndex,
     points,
     options: null,
     correctOptionIndex: null,
-    expectedAnswer: q.expectedAnswer || "Resposta esperada.",
-    rubric: q.rubric || {
-      excellent: "Responde completamente com justificativa correta.",
-      partial: "Apresenta a ideia principal com lacunas pontuais.",
-      insufficient: "Não resolve ou demonstra erro conceitual central.",
-      commonMisconceptions: [],
-    },
+    expectedAnswer: repairCorruptedLatex(
+      q.expectedAnswer || "Resposta esperada."
+    ),
+    rubric: q.rubric
+      ? {
+          excellent: repairCorruptedLatex(q.rubric.excellent),
+          partial: repairCorruptedLatex(q.rubric.partial),
+          insufficient: repairCorruptedLatex(q.rubric.insufficient),
+          commonMisconceptions: (q.rubric.commonMisconceptions || []).map((m) =>
+            repairCorruptedLatex(m)
+          ),
+        }
+      : {
+          excellent: "Responde completamente com justificativa correta.",
+          partial: "Apresenta a ideia principal com lacunas pontuais.",
+          insufficient: "Não resolve ou demonstra erro conceitual central.",
+          commonMisconceptions: [],
+        },
   };
 }
 

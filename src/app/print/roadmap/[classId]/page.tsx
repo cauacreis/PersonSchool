@@ -25,6 +25,8 @@ export default async function PrintRoadmapPage({
         mode="teacher"
         basePath={`/print/roadmap/${classId}`}
         allowTeacherToggle={false}
+        docxHref={`/api/export/docx/roadmap/${classId}`}
+        docxLabel="Baixar .docx"
       />
 
       <article className="print-sheet mx-auto my-8 max-w-[210mm] rounded-xl border border-[var(--hairline)] bg-white p-10 text-[#111111] shadow-sm">

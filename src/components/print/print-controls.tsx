@@ -1,18 +1,22 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowLeft, Printer } from "lucide-react";
+import { ArrowLeft, FileDown, Printer } from "lucide-react";
 
 export function PrintControls({
   backHref,
   mode,
   basePath,
   allowTeacherToggle = true,
+  docxHref,
+  docxLabel = "Baixar .docx",
 }: {
   backHref: string;
   mode: "student" | "teacher";
   basePath: string;
   allowTeacherToggle?: boolean;
+  docxHref?: string;
+  docxLabel?: string;
 }) {
   return (
     <div className="no-print border-b border-[var(--hairline)] bg-[var(--bg-card)] px-6 py-3">
@@ -49,6 +53,16 @@ export function PrintControls({
                 Versão Professor (Gabarito)
               </Link>
             </div>
+          ) : null}
+
+          {docxHref ? (
+            <a
+              href={docxHref}
+              className="inline-flex h-9 items-center gap-2 rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-3.5 text-sm font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-raised)]"
+            >
+              <FileDown className="h-4 w-4" strokeWidth={1.5} />
+              <span>{docxLabel}</span>
+            </a>
           ) : null}
 
           <button

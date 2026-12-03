@@ -6,6 +6,7 @@ import {
   buildExtractTopicsPrompt,
   buildGradingBatchPrompt,
   buildLessonPackagePrompt,
+  buildQuickLessonPrompt,
   buildRoadmapPrompt,
   buildTargetedAssessmentPrompt,
   formatMasteryForPrompt,
@@ -484,5 +485,91 @@ ${JSON.stringify({
   return {
     summaryOfChanges: raw.summaryOfChanges,
     assessment: normalizeGeneratedAssessment(raw.assessment),
+  };
+}
+
+export async function generateQuickLessonAI(params: {
+  subject: string;
+  educationLevel?: string | null;
+  topic: string;
+  durationMin: number;
+  commonMistakes?: string | null;
+  includeExercises: boolean;
+  questionCount: number;
+}) {
+  const virtualTopic: TopicRecord = {
+    id: "quick-topic",
+    class_id: "quick-class",
+    title: params.topic,
+    description: params.commonMistakes?.trim()
+      ? `Tema central da aula. Erros comuns a evitar: ${params.commonMistakes.trim()}`
+      : `Domínio prático e conceitual de ${params.topic}.`,
+    category: "core",
+    bncc_code: null,
+    target_bloom: "apply",
+    order_index: 0,
+    created_at: new Date().toISOString(),
+  };
+
+  const emptyMastery: MasteryReport = {
+    classAveragePct: null,
+    totalStudents: 0,
+    submittedCount: 0,
+    gradedCount: 0,
+    topicMasteries: [
+      {
+        topicId: virtualTopic.id,
+        title: virtualTopic.title,
+        category: "core",
+        bnccCode: null,
+        averagePct: null,
+        band: "unmeasured",
+        criticalCount: 0,
+        developingCount: 0,
+        proficientCount: 0,
+        sampleSize: 0,
+        priorityScore: 50,
+        recommendedEmphasis: "high",
+        topMisconceptions: params.commonMistakes?.trim()
+          ? [{ text: params.commonMistakes.trim().slice(0, 120), count: 1 }]
+          : [],
+      },
+    ],
+    studentProfiles: [],
+  };
+
+  const planPromise = generateStructured(
+    DetailedLessonPlanSchema,
+    buildQuickLessonPrompt({
+      subject: params.subject,
+      educationLevel: params.educationLevel,
+      topic: params.topic,
+      durationMin: params.durationMin,
+      commonMistakes: params.commonMistakes,
+    })
+  ).then(normalizeLessonPlan);
+
+  const exercisesPromise = params.includeExercises
+    ? generateTargetedAssessmentAI({
+        subject: params.subject,
+        educationLevel: params.educationLevel,
+        assessmentType: "homework",
+        titleHint: `Exercícios — ${params.topic}`,
+        questionCount: params.questionCount,
+        topics: [virtualTopic],
+        focusTopicIndexes: [0],
+        mastery: emptyMastery,
+        lessonContext: `Aula avulsa rápida (${params.durationMin} min): ${params.topic}`,
+      })
+    : Promise.resolve(null);
+
+  const [planContent, exercises] = await Promise.all([
+    planPromise,
+    exercisesPromise,
+  ]);
+
+  return {
+    planContent,
+    exercises,
   };
 }

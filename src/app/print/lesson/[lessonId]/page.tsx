@@ -79,6 +79,8 @@ export default async function PrintLessonPage({
         mode={mode}
         basePath={`/print/lesson/${lesson.id}`}
         allowTeacherToggle
+        docxHref={`/api/export/docx/lesson/${lesson.id}?mode=${mode}`}
+        docxLabel={mode === "student" ? "Baixar .docx (Aluno)" : "Baixar .docx (Professor)"}
       />
 
       <article className="print-sheet mx-auto my-8 max-w-[210mm] rounded-xl border border-[var(--hairline)] bg-white p-10 text-[#111111] shadow-sm">

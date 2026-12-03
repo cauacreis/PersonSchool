@@ -2,7 +2,7 @@ import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { hasSupabasePublicEnv } from "@/lib/supabase/env";
 
-const PROTECTED_PREFIXES = ["/dashboard", "/turmas", "/print"];
+const PROTECTED_PREFIXES = ["/dashboard", "/turmas", "/print", "/aulas"];
 const AUTH_ROUTES = ["/login", "/cadastro"];
 
 export async function proxy(request: NextRequest) {

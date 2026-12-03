@@ -42,21 +42,37 @@ const EDUCATION_LEVELS = [
   "Curso Livre / Mentoria",
 ];
 
-export function NewClassWizard() {
+export interface NewClassWizardProps {
+  initialSubject?: string;
+  initialLevel?: string;
+  initialTopic?: string;
+  initialDuration?: number;
+}
+
+export function NewClassWizard({
+  initialSubject,
+  initialLevel,
+  initialTopic,
+  initialDuration,
+}: NewClassWizardProps = {}) {
   const router = useRouter();
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [busyMessage, setBusyMessage] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   // Step 1 fields
-  const [subject, setSubject] = useState("");
-  const [educationLevel, setEducationLevel] = useState("Ensino Médio");
+  const [subject, setSubject] = useState(initialSubject || "");
+  const [educationLevel, setEducationLevel] = useState(
+    initialLevel || "Ensino Médio"
+  );
   const [bnccEnabled, setBnccEnabled] = useState(false);
   const [totalLessons, setTotalLessons] = useState(16);
-  const [lessonDurationMin, setLessonDurationMin] = useState(50);
+  const [lessonDurationMin, setLessonDurationMin] = useState(
+    initialDuration || 50
+  );
   const [lessonsPerWeek, setLessonsPerWeek] = useState(2);
   const [consecutiveLessons, setConsecutiveLessons] = useState(1);
-  const [syllabusText, setSyllabusText] = useState("");
+  const [syllabusText, setSyllabusText] = useState(initialTopic || "");
   const [sourceFilename, setSourceFilename] = useState<string | null>(null);
   const [extractingFile, setExtractingFile] = useState(false);
 

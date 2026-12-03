@@ -482,6 +482,22 @@ export function AssessmentsHub({
                       <Printer className="h-3.5 w-3.5" strokeWidth={1.5} />
                       <span>PDF</span>
                     </Link>
+                    <a
+                      href={`/api/export/docx/assessment/${a.id}?mode=student`}
+                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-raised)]"
+                      title="Baixar versão do aluno em Word (.docx)"
+                    >
+                      <Download className="h-3.5 w-3.5" strokeWidth={1.5} />
+                      <span>Aluno .docx</span>
+                    </a>
+                    <a
+                      href={`/api/export/docx/assessment/${a.id}?mode=teacher`}
+                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-raised)]"
+                      title="Baixar versão do professor com gabarito em Word (.docx)"
+                    >
+                      <Download className="h-3.5 w-3.5" strokeWidth={1.5} />
+                      <span>Prof. .docx</span>
+                    </a>
                     <button
                       type="button"
                       aria-label="Baixar Markdown"

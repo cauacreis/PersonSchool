@@ -269,3 +269,32 @@ Regras:
 3. Para "review", inclua prática intercalada retomando conceitos mais antigos junto aos recentes.
 4. Para "exam", mantenha progressão de complexidade (compreensão -> aplicação -> análise).`;
 }
+
+export function buildQuickLessonPrompt(params: {
+  subject: string;
+  educationLevel?: string | null;
+  topic: string;
+  durationMin: number;
+  commonMistakes?: string | null;
+}): string {
+  return `Elabore uma AULA AVULSA COMPLETA e prática para o professor aplicar imediatamente, estruturada nos 5 blocos pedagógicos.
+
+Disciplina: ${params.subject}
+Nível de ensino: ${params.educationLevel || "Livre / não especificado"}
+Tema da aula: ${params.topic}
+Duração total: ${params.durationMin} minutos
+${
+  params.commonMistakes?.trim()
+    ? `Erros comuns relatados pelo professor que precisam ser atacados na aula: """${params.commonMistakes.trim()}"""`
+    : "Não foram informados erros prévios específicos; antecipe os erros conceituais mais comuns deste tema."
+}
+
+Instruções obrigatórias:
+- A soma aproximada das durações (warmupRetrieval.durationMin + guidedInstruction.durationMin + activePractice.durationMin) deve respeitar ${params.durationMin} minutos.
+- POR PADRÃO, sugira uma aula prática/aplicada envolvente em "practicalFocus".
+- Em "boardSummary", escreva o conteúdo organizado e completo pronto para o professor passar no quadro.
+- Em "slideDeck", forneça um "slideGenerationPrompt" completo pronto para gerar slides e de 4 a 6 slides com título, tópicos curtos e sugestão visual.
+- Em "siapSummary", redija um parágrafo formal pronto para colar no registro de aula / SIAP de escola pública.
+- Em guidedInstruction.chunks, ataque os erros comuns do tema com exemplos resolvidos passo a passo e anotações de quadro.
+- Em activePractice, inclua 3 exercícios graduados (base, intermediario, desafio) com resolução esperada e uma verificação rápida final (exitTicket).`;
+}

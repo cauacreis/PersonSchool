@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   Check,
+  Download,
   Plus,
   Printer,
   RefreshCw,
@@ -494,6 +495,20 @@ export function DiagnosticWorkspace({
               <Printer className="h-4 w-4" strokeWidth={1.5} />
               <span>Imprimir / PDF</span>
             </Link>
+            <a
+              href={`/api/export/docx/assessment/${diagnostic.id}?mode=student`}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-3 text-sm font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-raised)]"
+            >
+              <Download className="h-4 w-4" strokeWidth={1.5} />
+              <span>Aluno .docx</span>
+            </a>
+            <a
+              href={`/api/export/docx/assessment/${diagnostic.id}?mode=teacher`}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-3 text-sm font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-raised)]"
+            >
+              <Download className="h-4 w-4" strokeWidth={1.5} />
+              <span>Prof. .docx</span>
+            </a>
             <Link
               href={`/turmas/${classRecord.id}/lacunas`}
               className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 text-sm font-medium text-white hover:bg-[var(--accent-hover)]"

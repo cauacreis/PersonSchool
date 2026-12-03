@@ -57,6 +57,8 @@ export default async function PrintAssessmentPage({
         backHref={`/turmas/${assessment.class_id}/avaliacoes`}
         mode={mode}
         basePath={`/print/assessment/${assessment.id}`}
+        docxHref={`/api/export/docx/assessment/${assessment.id}?mode=${mode}`}
+        docxLabel={mode === "teacher" ? "Professor .docx" : "Aluno .docx"}
       />
 
       <article className="print-sheet mx-auto my-8 max-w-[210mm] rounded-xl border border-[var(--hairline)] bg-white p-10 text-[#111111] shadow-sm">

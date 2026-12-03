@@ -649,6 +649,13 @@ export function RoadmapWorkspace({
             <FileText className="h-4 w-4" strokeWidth={1.5} />
             <span>Texto para o SIAP</span>
           </button>
+          <a
+            href={`/api/export/docx/roadmap/${classRecord.id}`}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-3 text-sm font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-raised)]"
+          >
+            <Download className="h-4 w-4" strokeWidth={1.5} />
+            <span>Baixar .docx</span>
+          </a>
           <Link
             href={`/print/roadmap/${classRecord.id}`}
             target="_blank"
@@ -972,6 +979,13 @@ export function RoadmapWorkspace({
                         <Printer className="h-3.5 w-3.5" strokeWidth={1.5} />
                         <span>PDF</span>
                       </Link>
+                      <a
+                        href={`/api/export/docx/lesson/${selectedLesson.id}`}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-raised)]"
+                      >
+                        <Download className="h-3.5 w-3.5" strokeWidth={1.5} />
+                        <span>Baixar .docx</span>
+                      </a>
                       <button
                         type="button"
                         onClick={() =>

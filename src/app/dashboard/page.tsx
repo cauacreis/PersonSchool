@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { ArrowRight, BookOpen, Plus } from "lucide-react";
+import { ArrowRight, BookOpen, Plus, Zap } from "lucide-react";
 import { AccountPrivacyControls } from "@/components/dashboard/account-privacy-controls";
 import { AppHeader } from "@/components/layout/app-header";
 import { MasteryBadge } from "@/components/ui/mastery-margin";
@@ -157,13 +157,22 @@ export default async function DashboardPage() {
               Acompanhe diagnósticos recebidos, dificuldades da turma e planos de aula.
             </p>
           </div>
-          <Link
-            href="/turmas/nova"
-            className="inline-flex h-10 items-center gap-2 rounded-lg bg-[var(--accent)] px-4 text-sm font-medium text-white transition-colors hover:bg-[var(--accent-hover)]"
-          >
-            <Plus className="h-4 w-4" strokeWidth={1.5} />
-            <span>Criar nova turma</span>
-          </Link>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Link
+              href="/aulas/rapida"
+              className="inline-flex h-10 items-center gap-2 rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-4 text-sm font-medium text-[var(--ink-primary)] transition-colors hover:bg-[var(--bg-raised)]"
+            >
+              <Zap className="h-4 w-4 text-[var(--accent)]" strokeWidth={1.5} />
+              <span>Aula avulsa rápida</span>
+            </Link>
+            <Link
+              href="/turmas/nova"
+              className="inline-flex h-10 items-center gap-2 rounded-lg bg-[var(--accent)] px-4 text-sm font-medium text-white transition-colors hover:bg-[var(--accent-hover)]"
+            >
+              <Plus className="h-4 w-4" strokeWidth={1.5} />
+              <span>Criar nova turma</span>
+            </Link>
+          </div>
         </div>
 
         {/* Compact KPI row */}

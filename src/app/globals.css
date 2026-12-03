@@ -56,6 +56,27 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Cross-device KaTeX layout safety (mobile Safari/Chrome + desktop + A4 print) */
+.ps-math-inline,
+.ps-math-block {
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+}
+
+.ps-math-inline .katex,
+.ps-math-block .katex {
+  font-size: 1.03em;
+  line-height: 1.25;
+}
+
+.ps-math-block .katex-display {
+  margin: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-block: 4px;
+}
+
 /* Visually hidden live region */
 .visually-hidden:where(:not(:focus-within, :active)) {
   position: absolute !important;

@@ -1,9 +1,11 @@
+import katex from "katex";
 import { describe, expect, it } from "vitest";
 import {
   formatMathReadableFallback,
   normalizeLatexMath,
   parseMathSegments,
   repairCorruptedLatex,
+  tokenizeMathReadableRuns,
 } from "../format-math";
 
 describe("format-math", () => {
@@ -99,5 +101,47 @@ describe("format-math", () => {
     expect(formatMathReadableFallback("\\frac{1}{2} \\times 10^{-6}")).toBe(
       "(1)/(2) × 10⁻⁶"
     );
+  });
+
+  it("renders a full battery of school math, physics, chemistry and currency texts via real KaTeX without errors", () => {
+    const samples = [
+      "Calcule $-3 + 2 \u0009imes (\u000Crac{1}{2} - \u000Crac{3}{4})$ em $-\u000Crac{5}{4}$ °C.",
+      "Uma empresa tem custo fixo mensal de R$ 1.000,00 e custo variável de R$ 20,00 por unidade produzida.",
+      "Em dólares, o produto custa US$ 150,00 e o desconto é de U$ 30,00.",
+      "Determine \\(\\Delta = b^2 - 4ac\\) para $x^2 - 5x + 6 = 0$ com $x_1 = 2$ e $x_2 = 3$.",
+      "Calcule $\\sen(30°) + \\cos(60°) + \\tg(45°)$ e $3,5 \\times 10^{-6} \\text{ C}$.",
+      "Na reação $2H_2O + CO_2 \\rightarrow H_2CO_3$, calcule a massa molar.",
+      "Fórmula química simples fora de cifrão: H_2O e H_2SO_4 e v_0 = 10 m/s.",
+      "Considere $x \\in \\mathbb{R}$ com $x \\geq -3,5$ e $x \\neq 0$, além de $\\sqrt[3]{27} = 3$.",
+      "Calcule $\\int_0^1 x^2\\,dx = \\frac{1}{3}$ e $\\sum_{i=1}^{n} i = \\frac{n(n+1)}{2}$.",
+    ];
+
+    for (const sample of samples) {
+      const segments = parseMathSegments(sample);
+      for (const seg of segments) {
+        if (seg.type !== "text") {
+          const html = katex.renderToString(seg.content, {
+            displayMode: seg.type === "block-math",
+            throwOnError: true,
+            strict: false,
+            trust: false,
+          });
+          expect(html).not.toContain("katex-error");
+        }
+      }
+    }
+  });
+
+  it("produces native superscript and subscript runs for cross-device DOCX compatibility", () => {
+    const runs = tokenizeMathReadableRuns("Água H_2O a 10^{-6} m com R$ 50,00");
+    expect(runs).toEqual([
+      { text: "Água " },
+      { text: "H" },
+      { text: "2", script: "sub" },
+      { text: "O a " },
+      { text: "10" },
+      { text: "-6", script: "sup" },
+      { text: " m com R$ 50,00" },
+    ]);
   });
 });

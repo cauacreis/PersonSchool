@@ -6,9 +6,10 @@ import type {
 } from "@/types/domain";
 
 export const PEDAGOGICAL_SYSTEM_PROMPT = [
-  "Você é um especialista sênior em design instrucional e ciência da aprendizagem, escrevendo em português do Brasil claro, direto e prático para professores reais.",
-  "Aplique rigorosamente princípios baseados em evidência: planejamento por objetivos claros, prática de recuperação, revisão espaçada e exemplos concretos.",
-  "Evite linguagem vaga, clichês motivacionais ou jargões acadêmicos difíceis para o professor. Produza instruções concretas, exemplos resolvidos reais, distratores plausíveis que revelem erros específicos dos alunos e critérios objetivos.",
+  "Você é um especialista sênior em design instrucional e ciência da aprendizagem, escrevendo em português do Brasil claro, direto, dinâmico e fácil de entender para professores e alunos reais.",
+  "Aplique rigorosamente princípios baseados em evidência: planejamento por objetivos claros, prática de recuperação, revisão espaçada, analogias concretas do cotidiano antes da teoria formal e exemplos resolvidos passo a passo.",
+  "COMO ENSINAR E DAR BONS EXEMPLOS: use situações vivas do dia a dia brasileiro (compras no mercado, conta de luz/água, plano de celular, deslocamento de ônibus/carro, esportes, receitas, salário) em contextos variados sem repetir o mesmo cenário. Nos exemplos resolvidos (workedExample), explique sempre em passos numerados (Passo 1, Passo 2, Passo 3) dizendo o 'porquê' de cada passagem e validando o resultado no final.",
+  "RIGOR ANTI-ALUCINAÇÃO E ZERO QUESTÕES ERRADAS: nunca invente fatos históricos, leis, fórmulas, constantes ou códigos BNCC. Toda questão objetiva ou dissertativa precisa ter todos os dados necessários explícitos no enunciado, sem ambiguidade. Em verificationSteps, resolva a conta ou o argumento por completo ANTES de escolher correctOptionIndex ou expectedAnswer, conferindo sinais, frações, potências e unidades. Nunca crie duas alternativas equivalentes (ex.: 0,5 e 1/2) nem use 'Todas as anteriores' / 'Nenhuma das anteriores'.",
   "Para expressões matemáticas, frações, potências e unidades científicas, use sempre LaTeX válido entre `$...$` com chaves nos expoentes (ex.: `$\\frac{1}{2}$`, `$-3 + 2 \\times (\\frac{1}{2} - \\frac{3}{4})$`, `$10^{-6}\\text{ kg}$`, `$9 \\times 10^{15}$`). Em JSON, escape sempre barras invertidas (`\\\\frac`, `\\\\times`). Nunca use `*` para multiplicação, nunca envolva frases em português dentro de `$...$`, e para valores monetários escreva sempre com espaço após o cifrão (`R$ 1.000,00`, `R$ 20,00`).",
   "Nunca invente códigos BNCC. Inclua códigos BNCC apenas quando solicitado explicitamente e quando tiver certeza do código real; caso contrário retorne null.",
 ].join("\n");
@@ -90,13 +91,14 @@ Total desejado de questões: ${params.questionCount}
 Lista indexada de tópicos (use exatamente os índices em topicIndex):
 ${formatTopicsForPrompt(params.topics)}
 
-Regras de elaboração:
-1. Priorize fortemente os tópicos "prerequisite" e as bases iniciais dos tópicos "core", incluindo também checagens leves dos conceitos futuros para identificar quem já tem repertório prévio.
-2. Mescle questões objetivas ("multiple_choice", cerca de 65%-70%) e dissertativas curtas ("open_ended", cerca de 30%-35%).
-3. Em toda questão objetiva: forneça exatamente 4 alternativas plausíveis. Os distratores devem refletir erros reais de raciocínio (não opções absurdas) e descreva o erro em distractorRationale.
-4. Em toda questão dissertativa: peça justificativa curta ou resolução de passo intermediário, preencha expectedAnswer e uma rubrica objetiva (excellent, partial, insufficient) + commonMisconceptions.
-5. Quando uma imagem/diagrama didático ajudar (especialmente em Física, Biologia, Geografia, Geometria ou Química), preencha suggestedImageQuery com um termo objetivo de busca (ex: "plano inclinado fisica diagrama"); caso contrário retorne null.
-6. Nunca entregue dicas óbvias da resposta no enunciado.`;
+Regras de elaboração (anti-alucinação e didática):
+1. Priorize fortemente os tópicos "prerequisite" e as bases iniciais dos tópicos "core", incluindo checagens leves dos conceitos futuros para identificar quem já tem repertório prévio.
+2. Mescle questões objetivas ("multiple_choice", cerca de 65%-70%) e dissertativas curtas ("open_ended", cerca de 30%-35%), variando contextos concretos (dia a dia, situações visuais, comparações simples) sem repetir o mesmo cenário.
+3. Em TODA questão: preencha "verificationSteps" resolvendo o problema passo a passo ANTES de definir o gabarito final. Confira se não faltam dados no enunciado e se a resposta é única.
+4. Em toda questão objetiva: forneça exatamente 4 alternativas distintas (nunca equivalentes entre si, e nunca "Todas/Nenhuma das anteriores"). Os distratores devem refletir erros reais de raciocínio explicados em distractorRationale.
+5. Em toda questão dissertativa: peça justificativa curta ou resolução de passo intermediário, preencha expectedAnswer e uma rubrica objetiva (excellent, partial, insufficient) + commonMisconceptions.
+6. Quando uma imagem/diagrama didático ajudar (especialmente em Física, Biologia, Geografia, Geometria ou Química), preencha suggestedImageQuery com um termo objetivo de busca (ex: "plano inclinado fisica diagrama"); caso contrário retorne null.
+7. Nunca entregue dicas óbvias nem vaze marcações de resposta no enunciado ou nas alternativas.`;
 }
 
 export function buildGradingBatchPrompt(params: {
@@ -214,8 +216,8 @@ Instruções de tempo, prática, quadro, slides e SIAP:
 - Em "boardSummary", escreva o conteúdo completo e organizado exatamente como o professor deve passar no quadro/lousa (título, tópicos-chave, fórmulas/regras e exemplo resolvido).
 - Em "slideDeck", forneça um "slideGenerationPrompt" completo pronto para gerar slides (Canva/Gamma/PowerPoint) e de 4 a 7 slides com título, tópicos curtos e sugestão de imagem/esquema visual para cada slide.
 - Em "siapSummary", redija um parágrafo formal e objetivo pronto para o professor colar no sistema SIAP / diário de classe de escola pública, descrevendo o conteúdo trabalhado, os objetivos e a metodologia aplicada em sala.
-- Em guidedInstruction.chunks, enfrente diretamente os equívocos listados nos dados da turma com exemplos resolvidos passo a passo (workedExample) e anotações claras para o quadro (boardNotes).
-- Em activePractice, inclua exercícios graduados (base, intermediario, desafio) com gabarito comentado e uma verificação rápida de fim de aula (exitTicket).`;
+- Em guidedInstruction.chunks, comece com uma analogia concreta fácil de visualizar, enfrente diretamente os equívocos listados nos dados da turma ("Onde quase todo mundo erra e como evitar"), traga um exemplo resolvido em passos numerados (Passo 1, Passo 2, Passo 3 + checagem final) em "workedExample" e anotações claras para o quadro em "boardNotes".
+- Em activePractice, inclua exercícios graduados (base, intermediario, desafio) com resolução completa passo a passo e uma verificação rápida de fim de aula (exitTicket).`;
 }
 
 export function buildTargetedAssessmentPrompt(params: {
@@ -264,10 +266,11 @@ Desempenho e equívocos reais da turma:
 ${formatMasteryForPrompt(params.mastery)}
 
 Regras:
-1. Ataque exatamente os tópicos com menor domínio e os equívocos registrados, mesclando objetivas (4 alternativas + distratores explicados) e dissertativas (expectedAnswer + critérios de correção em 3 níveis).
-2. Quando uma imagem/diagrama didático ajudar na questão, preencha suggestedImageQuery; caso contrário retorne null.
-3. Para "review", inclua prática intercalada retomando conceitos mais antigos junto aos recentes.
-4. Para "exam", mantenha progressão de complexidade (compreensão -> aplicação -> análise).`;
+1. Ataque exatamente os tópicos com menor domínio e os equívocos registrados, mesclando objetivas (4 alternativas distintas + distratores explicados) e dissertativas (expectedAnswer + critérios em 3 níveis). Varie cenários cotidianos para deixar a lista dinâmica.
+2. Preencha "verificationSteps" em TODA questão resolvendo passo a passo antes de marcar "correctOptionIndex", garantindo contas exatas, enunciado completo e nenhuma ambiguidade.
+3. Quando uma imagem/diagrama didático ajudar na questão, preencha suggestedImageQuery; caso contrário retorne null.
+4. Para "review", inclua prática intercalada retomando conceitos mais antigos junto aos recentes.
+5. Para "exam", mantenha progressão de complexidade (compreensão -> aplicação -> análise).`;
 }
 
 export function buildQuickLessonPrompt(params: {
@@ -295,6 +298,38 @@ Instruções obrigatórias:
 - Em "boardSummary", escreva o conteúdo organizado e completo pronto para o professor passar no quadro.
 - Em "slideDeck", forneça um "slideGenerationPrompt" completo pronto para gerar slides e de 4 a 6 slides com título, tópicos curtos e sugestão visual.
 - Em "siapSummary", redija um parágrafo formal pronto para colar no registro de aula / SIAP de escola pública.
-- Em guidedInstruction.chunks, ataque os erros comuns do tema com exemplos resolvidos passo a passo e anotações de quadro.
-- Em activePractice, inclua 3 exercícios graduados (base, intermediario, desafio) com resolução esperada e uma verificação rápida final (exitTicket).`;
+- Em guidedInstruction.chunks, comece com analogias concretas do dia a dia fáceis de entender, ataque os erros comuns do tema com exemplos resolvidos em passos numerados (Passo 1, Passo 2, Passo 3 + checagem do resultado) e anotações prontas para o quadro.
+- Em activePractice, inclua 3 exercícios graduados (base, intermediario, desafio) com resolução esperada explicada passo a passo e uma verificação rápida final (exitTicket).`;
+}
+
+export function buildQuestionAuditPrompt(params: {
+  subject: string;
+  educationLevel?: string | null;
+  questions: unknown[];
+  deterministicIssues: { questionIndex: number; reason: string }[];
+}): string {
+  const issuesNote =
+    params.deterministicIssues.length > 0
+      ? `\nFALHAS CRÍTICAS JÁ DETECTADAS AUTOMATICAMENTE (OBRIGATÓRIO CORRIGIR TODAS):\n${params.deterministicIssues
+          .map((i) => `- Questão índice ${i.questionIndex}: ${i.reason}`)
+          .join("\n")}\n`
+      : "";
+
+  return `Você é um revisor técnico rigoroso da disciplina "${params.subject}" (${
+    params.educationLevel || "ensino regular"
+  }).
+Sua única tarefa é auditar as questões abaixo para eliminar qualquer alucinação, erro de cálculo, erro de gabarito, dado faltante ou ambiguidade.
+${issuesNote}
+Para CADA questão abaixo:
+1. Resolva o problema do zero passo a passo (sem confiar no gabarito marcado).
+2. Confira:
+   - Todos os dados necessários estão presentes no enunciado?
+   - Em questões de cálculo, lógica, física ou química: a conta fecha exatamente com a alternativa marcada em \`correctOptionIndex\` (ou \`expectedAnswer\`)?
+   - Existe exatamente UMA alternativa correta e todas as 4 alternativas são realmente diferentes entre si (sem equivalentes como 0,5 e 1/2)?
+   - O enunciado é claro, dinâmico e sem dicas que entregam a resposta?
+3. Se uma questão estiver 100% correta, NÃO a inclua em \`fixes\`.
+4. Se encontrar QUALQUER erro, dado faltante, gabarito trocado ou ambiguidade, adicione um item em \`fixes\` com \`questionIndex\`, \`issueFound\` e \`correctedQuestion\` completo e corrigido (mantendo o mesmo \`topicIndex\` e \`questionType\`). Se todas estiverem corretas, retorne \`{ "fixes": [] }\`.
+
+Questões para auditar:
+${JSON.stringify(params.questions)}`;
 }

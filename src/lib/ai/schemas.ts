@@ -46,7 +46,17 @@ export const AssessmentQuestionAISchema = z.object({
     .describe("Índice inteiro baseado em zero na lista de tópicos fornecida."),
   questionType: z.enum(["multiple_choice", "open_ended"]),
   bloomLevel: BloomLevelSchema,
-  prompt: z.string().describe("Enunciado claro e completo para o aluno."),
+  prompt: z
+    .string()
+    .describe(
+      "Enunciado claro, autossuficiente e sem ambiguidade, com todos os dados necessários explícitos."
+    ),
+  verificationSteps: z
+    .string()
+    .nullable()
+    .describe(
+      "Resolução completa passo a passo feita antes do gabarito final, conferindo sinais, contas, unidades e garantindo apenas uma resposta correta."
+    ),
   options: z
     .array(
       z.object({
@@ -231,12 +241,41 @@ export const RefinedAssessmentSchema = z.object({
   assessment: GeneratedAssessmentSchema,
 });
 
+export const AssessmentAuditSchema = z.object({
+  fixes: z.array(
+    z.object({
+      questionIndex: z
+        .number()
+        .describe("Índice baseado em zero da questão que precisa de correção."),
+      issueFound: z
+        .string()
+        .describe("Erro matemático, ambiguidade, dado faltante ou duplicata detectada."),
+      correctedQuestion: AssessmentQuestionAISchema,
+    })
+  ),
+});
+
+export type NormalizedAssessmentQuestion = Omit<
+  z.infer<typeof AssessmentQuestionAISchema>,
+  "verificationSteps"
+> & {
+  verificationSteps: string | null;
+};
+
 export function normalizeSingleQuestion(
-  q: z.infer<typeof AssessmentQuestionAISchema>
-): z.infer<typeof AssessmentQuestionAISchema> {
+  q: Omit<
+    z.infer<typeof AssessmentQuestionAISchema>,
+    "verificationSteps"
+  > & {
+    verificationSteps?: string | null;
+  }
+): NormalizedAssessmentQuestion {
   const topicIndex = Math.max(0, Math.round(q.topicIndex || 0));
   const points = Math.max(0.5, Math.min(10, Number(q.points) || 1));
   const prompt = repairCorruptedLatex(q.prompt || "");
+  const verificationSteps = q.verificationSteps
+    ? repairCorruptedLatex(q.verificationSteps)
+    : null;
 
   if (q.questionType === "multiple_choice") {
     const rawOpts =
@@ -257,6 +296,7 @@ export function normalizeSingleQuestion(
     return {
       ...q,
       prompt,
+      verificationSteps,
       topicIndex,
       points,
       options: opts,
@@ -269,6 +309,7 @@ export function normalizeSingleQuestion(
   return {
     ...q,
     prompt,
+    verificationSteps,
     topicIndex,
     points,
     options: null,
@@ -294,16 +335,25 @@ export function normalizeSingleQuestion(
   };
 }
 
-export function normalizeGeneratedAssessment(
-  raw: z.infer<typeof GeneratedAssessmentSchema>
-): z.infer<typeof GeneratedAssessmentSchema> {
+export function normalizeGeneratedAssessment(raw: {
+  title: string;
+  instructions: string;
+  questions: (Omit<
+    z.infer<typeof AssessmentQuestionAISchema>,
+    "verificationSteps"
+  > & {
+    verificationSteps?: string | null;
+  })[];
+}) {
   if (!Array.isArray(raw.questions) || raw.questions.length === 0) {
     throw new Error("A IA não retornou nenhuma questão válida.");
   }
 
   return {
-    title: raw.title.trim() || "Avaliação",
-    instructions: raw.instructions.trim() || "Leia cada questão com atenção.",
+    title: repairCorruptedLatex(raw.title.trim()) || "Avaliação",
+    instructions:
+      repairCorruptedLatex(raw.instructions.trim()) ||
+      "Leia cada questão com atenção.",
     questions: raw.questions.map(normalizeSingleQuestion),
   };
 }
@@ -354,7 +404,15 @@ export function normalizeLessonPlan(
 
   const chunks =
     raw.guidedInstruction.chunks.length > 0
-      ? raw.guidedInstruction.chunks
+      ? raw.guidedInstruction.chunks.map((c) => ({
+          title: repairCorruptedLatex(c.title),
+          explanation: repairCorruptedLatex(c.explanation),
+          misconceptionAddressed: repairCorruptedLatex(
+            c.misconceptionAddressed
+          ),
+          workedExample: repairCorruptedLatex(c.workedExample),
+          boardNotes: repairCorruptedLatex(c.boardNotes),
+        }))
       : [
           {
             title: "Conceito central",
@@ -392,10 +450,11 @@ export function normalizeLessonPlan(
 
   return {
     objectives,
-    practicalFocus:
+    practicalFocus: repairCorruptedLatex(
       raw.practicalFocus?.trim() ||
-      "Dinâmica prática em duplas aplicando o conceito em situações do cotidiano.",
-    boardSummary: raw.boardSummary?.trim() || defaultBoard,
+        "Dinâmica prática em duplas aplicando o conceito em situações do cotidiano."
+    ),
+    boardSummary: repairCorruptedLatex(raw.boardSummary?.trim() || defaultBoard),
     slideDeck: {
       slideGenerationPrompt:
         raw.slideDeck?.slideGenerationPrompt?.trim() ||
@@ -407,13 +466,17 @@ export function normalizeLessonPlan(
       `Aula ministrada com foco em ${objectives[0]}, por meio de exposição dialogada no quadro, resolução guiada de exemplos e atividade prática em sala.`,
     warmupRetrieval: {
       ...raw.warmupRetrieval,
+      activity: repairCorruptedLatex(raw.warmupRetrieval.activity),
+      priorTopicConnection: repairCorruptedLatex(
+        raw.warmupRetrieval.priorTopicConnection
+      ),
       durationMin: Math.max(
         3,
         Math.min(30, Math.round(raw.warmupRetrieval.durationMin || 8))
       ),
       questions:
         raw.warmupRetrieval.questions.length > 0
-          ? raw.warmupRetrieval.questions
+          ? raw.warmupRetrieval.questions.map(repairCorruptedLatex)
           : ["Qual conceito da aula anterior conecta com o tema de hoje?"],
     },
     guidedInstruction: {
@@ -431,7 +494,11 @@ export function normalizeLessonPlan(
       ),
       activities:
         raw.activePractice.activities.length > 0
-          ? raw.activePractice.activities
+          ? raw.activePractice.activities.map((a) => ({
+              ...a,
+              prompt: repairCorruptedLatex(a.prompt),
+              expectedSolution: repairCorruptedLatex(a.expectedSolution),
+            }))
           : [
               {
                 prompt: "Exercício prático em sala",
@@ -439,6 +506,15 @@ export function normalizeLessonPlan(
                 difficulty: "base",
               },
             ],
+      exitTicket: {
+        question: repairCorruptedLatex(
+          raw.activePractice.exitTicket?.question || "Resumo rápido da aula"
+        ),
+        masteryCriteria: repairCorruptedLatex(
+          raw.activePractice.exitTicket?.masteryCriteria ||
+            "Resolve corretamente explicando o raciocínio."
+        ),
+      },
     },
     homeworkAndSpacing: raw.homeworkAndSpacing,
   };

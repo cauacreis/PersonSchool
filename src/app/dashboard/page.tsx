@@ -154,7 +154,7 @@ export default async function DashboardPage() {
               Painel de turmas
             </h1>
             <p className="mt-1 text-sm text-[var(--ink-secondary)]">
-              Acompanhe diagnósticos recebidos, lacunas identificadas e roteiros de aula.
+              Acompanhe diagnósticos recebidos, dificuldades da turma e planos de aula.
             </p>
           </div>
           <Link

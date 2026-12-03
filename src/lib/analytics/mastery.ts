@@ -124,11 +124,28 @@ export function computeMasteryReport({
   const questionById = new Map(questions.map((q) => [q.id, q]));
   const submissionById = new Map(submissions.map((s) => [s.id, s]));
 
-  // Only consider submitted or graded submissions for class metrics
+  // Only consider the latest submitted or graded submission per (student, assessment)
+  // so 3-attempt retakes do not inflate class headcount or double-count topic scores.
+  const latestByStudentAssessment = new Map<string, SubmissionRecord>();
+  for (const sub of submissions) {
+    if (sub.status !== "submitted" && sub.status !== "graded") continue;
+    const key = `${sub.student_id}:${sub.assessment_id}`;
+    const existing = latestByStudentAssessment.get(key);
+    if (!existing) {
+      latestByStudentAssessment.set(key, sub);
+      continue;
+    }
+    const subAttempt = sub.attempt_number ?? 1;
+    const extAttempt = existing.attempt_number ?? 1;
+    const subTime = new Date(sub.submitted_at || sub.started_at).getTime();
+    const extTime = new Date(existing.submitted_at || existing.started_at).getTime();
+    if (subAttempt > extAttempt || (subAttempt === extAttempt && subTime > extTime)) {
+      latestByStudentAssessment.set(key, sub);
+    }
+  }
+
   const validSubmissionIds = new Set(
-    submissions
-      .filter((s) => s.status === "submitted" || s.status === "graded")
-      .map((s) => s.id)
+    [...latestByStudentAssessment.values()].map((s) => s.id)
   );
 
   // Group scores by (topicId -> studentId -> list of scores) so multiple questions on same topic average per student first
@@ -311,10 +328,11 @@ export function computeMasteryReport({
         ) / 10
       : null;
 
-  const submittedCount = submissions.filter(
-    (s) => s.status === "submitted" || s.status === "graded"
+  const effectiveSubmissions = [...latestByStudentAssessment.values()];
+  const submittedCount = effectiveSubmissions.length;
+  const gradedCount = effectiveSubmissions.filter(
+    (s) => s.status === "graded"
   ).length;
-  const gradedCount = submissions.filter((s) => s.status === "graded").length;
 
   return {
     classAveragePct,

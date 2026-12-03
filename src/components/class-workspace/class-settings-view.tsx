@@ -31,6 +31,12 @@ export function ClassSettingsView({
   const [durationMin, setDurationMin] = useState(
     initialClass.lesson_duration_min
   );
+  const [lessonsPerWeek, setLessonsPerWeek] = useState(
+    initialClass.lessons_per_week ?? 2
+  );
+  const [consecutiveLessons, setConsecutiveLessons] = useState(
+    initialClass.consecutive_lessons ?? 1
+  );
   const [syllabusRaw, setSyllabusRaw] = useState(initialClass.syllabus_raw);
   const [topics, setTopics] = useState(initialTopics);
 
@@ -55,6 +61,8 @@ export function ClassSettingsView({
           bnccEnabled,
           totalLessons,
           lessonDurationMin: durationMin,
+          lessonsPerWeek,
+          consecutiveLessons,
           syllabusRaw,
         }),
       });
@@ -200,6 +208,43 @@ export function ClassSettingsView({
                 max={240}
                 value={durationMin}
                 onChange={(e) => setDurationMin(Number(e.target.value) || 50)}
+                className="ps-input mt-1 font-mono-num"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 md:col-span-2">
+            <div>
+              <label className="block text-xs font-medium text-[var(--ink-muted)]">
+                Aulas por semana
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={20}
+                value={lessonsPerWeek}
+                onChange={(e) =>
+                  setLessonsPerWeek(
+                    Math.max(1, Math.min(20, Number(e.target.value) || 2))
+                  )
+                }
+                className="ps-input mt-1 font-mono-num"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[var(--ink-muted)]">
+                Aulas seguidas por encontro (geminadas)
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={6}
+                value={consecutiveLessons}
+                onChange={(e) =>
+                  setConsecutiveLessons(
+                    Math.max(1, Math.min(6, Number(e.target.value) || 1))
+                  )
+                }
                 className="ps-input mt-1 font-mono-num"
               />
             </div>

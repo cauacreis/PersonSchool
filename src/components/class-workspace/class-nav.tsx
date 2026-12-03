@@ -12,8 +12,8 @@ export function ClassNav({ classId }: ClassNavProps) {
 
   const items = [
     { href: `/turmas/${classId}`, label: "Diagnóstico", exact: true },
-    { href: `/turmas/${classId}/lacunas`, label: "Mapa de Lacunas", exact: false },
-    { href: `/turmas/${classId}/roadmap`, label: "Roadmap & Aulas", exact: false },
+    { href: `/turmas/${classId}/lacunas`, label: "Dificuldades da Turma", exact: false },
+    { href: `/turmas/${classId}/roadmap`, label: "Plano de Aulas", exact: false },
     { href: `/turmas/${classId}/avaliacoes`, label: "Avaliações", exact: false },
     { href: `/turmas/${classId}/configuracoes`, label: "Configurações", exact: false },
   ];

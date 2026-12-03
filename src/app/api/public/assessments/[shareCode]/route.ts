@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
 import { jsonError } from "@/lib/api/http";
+import { toPublicQuestions } from "@/lib/assessments/public-helpers";
 import { getClientIp, isRateLimited } from "@/lib/security/rate-limit";
+import { hashToken } from "@/lib/security/tokens";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { hasSupabaseAdminEnv } from "@/lib/supabase/env";
 import type {
   AssessmentQuestionRecord,
-  PublicQuestionPayload,
+  AssessmentRecord,
   TopicRecord,
 } from "@/types/domain";
 
@@ -29,15 +31,17 @@ export async function GET(
   const normalizedCode = shareCode.trim().toUpperCase();
   const admin = createAdminClient();
 
-  const { data: assessment, error } = await admin
+  const { data: assessmentData, error } = await admin
     .from("assessments")
-    .select("id, class_id, title, instructions, assessment_type, is_published, status, allow_student_feedback")
+    .select("*")
     .eq("share_code", normalizedCode)
     .maybeSingle();
 
-  if (error || !assessment) {
+  if (error || !assessmentData) {
     return jsonError("Código de avaliação não encontrado.", 404);
   }
+
+  const assessment = assessmentData as AssessmentRecord;
 
   if (!assessment.is_published || assessment.status !== "open") {
     return NextResponse.json({
@@ -47,7 +51,10 @@ export async function GET(
     });
   }
 
-  const [{ data: classRow }, { data: questionsData }, { data: topicsData }] =
+  const ipHash = hashToken(ip);
+  const cutoffIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+
+  const [{ data: classRow }, { data: questionsData }, { data: topicsData }, ipRecoveryRes] =
     await Promise.all([
       admin
         .from("classes")
@@ -56,13 +63,21 @@ export async function GET(
         .single(),
       admin
         .from("assessment_questions")
-        .select("id, topic_id, order_index, question_type, prompt, options, points")
+        .select("*")
         .eq("assessment_id", assessment.id)
         .order("order_index", { ascending: true }),
       admin
         .from("topics")
         .select("id, title")
         .eq("class_id", assessment.class_id),
+      admin
+        .from("submissions")
+        .select("id")
+        .eq("assessment_id", assessment.id)
+        .eq("client_ip_hash", ipHash)
+        .eq("status", "in_progress")
+        .gte("started_at", cutoffIso)
+        .limit(2),
     ]);
 
   const topicMap = new Map(
@@ -72,43 +87,31 @@ export async function GET(
     ])
   );
 
-  // Strip all answer keys, distractor rationales, and rubrics
-  const publicQuestions: PublicQuestionPayload[] = (
-    (questionsData || []) as Pick<
-      AssessmentQuestionRecord,
-      | "id"
-      | "topic_id"
-      | "order_index"
-      | "question_type"
-      | "prompt"
-      | "options"
-      | "points"
-    >[]
-  ).map((q) => ({
-    id: q.id,
-    orderIndex: q.order_index,
-    questionType: q.question_type,
-    prompt: q.prompt,
-    options:
-      q.question_type === "multiple_choice" && Array.isArray(q.options)
-        ? q.options.map((opt) => ({ label: opt.label }))
-        : null,
-    points: Number(q.points),
-    topicTitle: q.topic_id ? topicMap.get(q.topic_id) || null : null,
-  }));
+  // Baseline Stage 1 questions only (exclude Stage 2 personalized questions belonging to specific submissions)
+  const baselineQuestions = (
+    (questionsData || []) as AssessmentQuestionRecord[]
+  ).filter((q) => !q.target_submission_id && (q.stage ?? 1) === 1);
+
+  const hasIpRecoverySession =
+    !ipRecoveryRes.error && (ipRecoveryRes.data?.length ?? 0) === 1;
 
   return NextResponse.json({
     closed: false,
+    hasIpRecoverySession,
     assessment: {
       id: assessment.id,
       title: assessment.title,
       instructions: assessment.instructions,
       assessmentType: assessment.assessment_type,
       allowStudentFeedback: assessment.allow_student_feedback,
+      allowRetakes: Boolean(assessment.allow_retakes),
+      maxAttempts: assessment.allow_retakes ? assessment.max_attempts ?? 3 : 1,
+      twoStageDiagnostic: Boolean(assessment.two_stage_diagnostic),
+      antiCheatEnabled: assessment.anti_cheat_enabled ?? true,
       classTitle: classRow?.title || "",
       subject: classRow?.subject || "",
       educationLevel: classRow?.education_level || null,
     },
-    questions: publicQuestions,
+    questions: toPublicQuestions(baselineQuestions, topicMap),
   });
 }

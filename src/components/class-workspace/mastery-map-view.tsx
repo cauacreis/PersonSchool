@@ -62,7 +62,7 @@ export function MasteryMapView({
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="font-editorial text-2xl font-normal text-[var(--ink-primary)]">
-            Mapa de lacunas da turma
+            Dificuldades da turma
           </h2>
           <p className="mt-1 text-sm text-[var(--ink-secondary)]">
             Consolidado em tempo real a partir de {mastery.submittedCount} entregas avaliadas em diagnósticos, tarefas e provas.
@@ -75,13 +75,13 @@ export function MasteryMapView({
             className="inline-flex h-10 items-center gap-2 rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-3.5 text-sm font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-raised)]"
           >
             <Download className="h-4 w-4" strokeWidth={1.5} />
-            <span>Exportar CSV</span>
+            <span>Exportar planilha (CSV)</span>
           </a>
           <Link
             href={`/turmas/${classRecord.id}/roadmap`}
             className="inline-flex h-10 items-center gap-2 rounded-lg bg-[var(--accent)] px-4 text-sm font-medium text-white hover:bg-[var(--accent-hover)]"
           >
-            <span>Montar roadmap com estes dados</span>
+            <span>Montar plano de aulas com estes dados</span>
             <ArrowRight className="h-4 w-4" strokeWidth={1.5} />
           </Link>
         </div>
@@ -282,7 +282,7 @@ export function MasteryMapView({
                         .slice(0, 2)
                         .map((w) => `${w.title} (${Math.round(w.avgPct)}%)`)
                         .join(", ")
-                    : "Sem lacunas críticas"}
+                    : "Sem dificuldades graves"}
                 </td>
                 <td>
                   <button

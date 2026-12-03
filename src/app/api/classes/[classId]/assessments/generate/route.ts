@@ -15,6 +15,10 @@ const GenerateAssessmentSchema = z.object({
   lessonId: z.string().uuid().nullable().optional(),
   topicIds: z.array(z.string().uuid()).optional(),
   publishImmediately: z.boolean().default(false),
+  allowRetakes: z.boolean().optional(),
+  maxAttempts: z.number().int().min(1).max(5).default(3),
+  antiCheatEnabled: z.boolean().default(true),
+  avoidExistingQuestions: z.boolean().default(true),
 });
 
 export async function POST(
@@ -67,6 +71,13 @@ export async function POST(
             .filter((idx): idx is number => typeof idx === "number")
         : workspace.topics.map((_, idx) => idx);
 
+    const avoidPrompts = parsed.data.avoidExistingQuestions
+      ? workspace.questions
+          .filter((q) => q.stage !== 2)
+          .map((q) => q.prompt)
+          .slice(-12)
+      : undefined;
+
     const generated = await generateTargetedAssessmentAI({
       subject: workspace.classRecord.subject,
       educationLevel: workspace.classRecord.education_level,
@@ -77,6 +88,7 @@ export async function POST(
       focusTopicIndexes: focusIndexes,
       mastery: workspace.mastery,
       lessonContext,
+      avoidPrompts,
     });
 
     const saved = await persistGeneratedAssessment({
@@ -88,6 +100,11 @@ export async function POST(
       unitId: parsed.data.unitId ?? null,
       lessonId: parsed.data.lessonId ?? null,
       isPublished: parsed.data.publishImmediately,
+      allowRetakes:
+        parsed.data.allowRetakes ?? parsed.data.assessmentType === "homework",
+      maxAttempts: parsed.data.maxAttempts,
+      antiCheatEnabled: parsed.data.antiCheatEnabled,
+      twoStageDiagnostic: false,
     });
 
     return NextResponse.json(saved, { status: 201 });

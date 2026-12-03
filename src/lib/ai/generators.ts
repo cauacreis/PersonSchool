@@ -36,10 +36,60 @@ import type {
 } from "@/types/domain";
 
 const TOTAL_AI_BUDGET_MS = 52_000;
+const MAX_QUEUE_PASSES = 3;
 
 const FALLBACK_STATUS_CODES = new Set([
   400, 401, 402, 403, 404, 408, 413, 422, 429, 500, 502, 503, 504,
 ]);
+
+export function formatFriendlyAiError(error: unknown): string {
+  const raw =
+    error instanceof Error
+      ? error.message
+      : typeof error === "string"
+        ? error
+        : "";
+  const lower = raw.toLowerCase();
+
+  if (
+    lower.includes("nenhum provedor de ia configurado") ||
+    lower.includes("api key") ||
+    lower.includes("unauthorized") ||
+    lower.includes("401")
+  ) {
+    return "O serviço de inteligência artificial não está configurado no servidor no momento.";
+  }
+  if (
+    lower.includes("high demand") ||
+    lower.includes("overloaded") ||
+    lower.includes("unavailable") ||
+    lower.includes("503")
+  ) {
+    return "Os servidores de IA estão com alta demanda agora, mesmo após novas tentativas automáticas. Aguarde alguns segundos e tente novamente.";
+  }
+  if (
+    lower.includes("rate limit") ||
+    lower.includes("quota") ||
+    lower.includes("too many requests") ||
+    lower.includes("429")
+  ) {
+    return "Limite temporário de uso da IA atingido. Aguarde alguns segundos e tente novamente.";
+  }
+  if (lower.includes("timeout") || lower.includes("aborted")) {
+    return "A geração demorou mais que o esperado após tentativas automáticas. Tente gerar com um texto mais objetivo ou tente novamente.";
+  }
+  if (
+    lower.includes("noobjectgenerated") ||
+    lower.includes("jsonparse") ||
+    lower.includes("typevalidation")
+  ) {
+    return "A resposta da IA veio fora do formato esperado mesmo após novas tentativas. Tente novamente em instantes.";
+  }
+  if (raw && !/[a-z]{3,}\s+[a-z]{3,}\s+[a-z]{3,}/i.test(raw)) {
+    return raw;
+  }
+  return "Não foi possível concluir a geração automática agora, mesmo após novas tentativas. Tente novamente em instantes.";
+}
 
 function shouldFallbackModelError(error: unknown): boolean {
   if (!error || typeof error !== "object") return false;
@@ -90,6 +140,10 @@ function shouldFallbackModelError(error: unknown): boolean {
   );
 }
 
+async function sleepMs(ms: number) {
+  await new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 async function generateStructured<SCHEMA extends z.ZodTypeAny>(
   schema: SCHEMA,
   prompt: string
@@ -98,48 +152,54 @@ async function generateStructured<SCHEMA extends z.ZodTypeAny>(
   const deadline = Date.now() + TOTAL_AI_BUDGET_MS;
   let lastError: unknown;
 
-  for (let i = 0; i < candidates.length; i++) {
-    const candidate = candidates[i];
-    const remainingMs = deadline - Date.now();
-    if (remainingMs < 3_000) {
-      break;
+  for (let pass = 0; pass < MAX_QUEUE_PASSES; pass++) {
+    if (pass > 0) {
+      const remainingBeforePass = deadline - Date.now();
+      if (remainingBeforePass < 5_000) break;
+      await sleepMs(Math.min(900 * pass, remainingBeforePass - 4_000));
     }
 
-    try {
-      const { output } = await generateText({
-        model: candidate.model,
-        system: PEDAGOGICAL_SYSTEM_PROMPT,
-        output: Output.object({ schema }),
-        prompt,
-        ...(candidate.providerOptions
-          ? { providerOptions: candidate.providerOptions }
-          : {}),
-        maxRetries: 0,
-        abortSignal: AbortSignal.timeout(
-          Math.min(candidate.timeoutMs, remainingMs)
-        ),
-      });
-      return output as z.infer<SCHEMA>;
-    } catch (error) {
-      lastError = error;
-      const hasNext = i < candidates.length - 1;
-      if (hasNext && shouldFallbackModelError(error)) {
-        const reason =
-          error instanceof Error ? error.message.slice(0, 120) : "transient";
-        console.warn(
-          `[PersonSchool AI] ${candidate.provider}/${candidate.id} falhou (${reason}); tentando fallback ${candidates[i + 1].provider}/${candidates[i + 1].id}.`
-        );
-        continue;
+    for (let i = 0; i < candidates.length; i++) {
+      const candidate = candidates[i];
+      const remainingMs = deadline - Date.now();
+      if (remainingMs < 3_000) {
+        break;
       }
-      throw error;
+
+      try {
+        const { output } = await generateText({
+          model: candidate.model,
+          system: PEDAGOGICAL_SYSTEM_PROMPT,
+          output: Output.object({ schema }),
+          prompt,
+          ...(candidate.providerOptions
+            ? { providerOptions: candidate.providerOptions }
+            : {}),
+          maxRetries: 0,
+          abortSignal: AbortSignal.timeout(
+            Math.min(candidate.timeoutMs, remainingMs)
+          ),
+        });
+        return output as z.infer<SCHEMA>;
+      } catch (error) {
+        lastError = error;
+        const canRetry = shouldFallbackModelError(error);
+        const hasMoreInQueue = i < candidates.length - 1;
+        const hasMorePasses = pass < MAX_QUEUE_PASSES - 1;
+        if (canRetry && (hasMoreInQueue || hasMorePasses)) {
+          const reason =
+            error instanceof Error ? error.message.slice(0, 120) : "transient";
+          console.warn(
+            `[PersonSchool AI] (tentativa ${pass + 1}/${MAX_QUEUE_PASSES}) ${candidate.provider}/${candidate.id} falhou (${reason}); tentando próximo modelo/rodada.`
+          );
+          continue;
+        }
+        throw new Error(formatFriendlyAiError(error));
+      }
     }
   }
 
-  throw lastError instanceof Error
-    ? lastError
-    : new Error(
-        "Nenhum modelo de IA disponível respondeu no momento. Tente novamente em instantes."
-      );
+  throw new Error(formatFriendlyAiError(lastError));
 }
 
 export async function extractCurriculumTopicsAI(params: {
@@ -206,6 +266,8 @@ export async function generateSemesterRoadmapAI(params: {
   educationLevel?: string | null;
   totalLessons: number;
   lessonDurationMin: number;
+  lessonsPerWeek?: number;
+  consecutiveLessons?: number;
   topics: TopicRecord[];
   mastery: MasteryReport;
 }) {
@@ -226,6 +288,8 @@ export async function generateTargetedAssessmentAI(params: {
   focusTopicIndexes: number[];
   mastery: MasteryReport;
   lessonContext?: string;
+  avoidPrompts?: string[];
+  studentFocusNote?: string;
 }) {
   const raw = await generateStructured(
     GeneratedAssessmentSchema,

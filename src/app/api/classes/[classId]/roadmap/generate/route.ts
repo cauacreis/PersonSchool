@@ -33,6 +33,8 @@ export async function POST(
       educationLevel: workspace.classRecord.education_level,
       totalLessons: workspace.classRecord.total_lessons,
       lessonDurationMin: workspace.classRecord.lesson_duration_min,
+      lessonsPerWeek: workspace.classRecord.lessons_per_week ?? 2,
+      consecutiveLessons: workspace.classRecord.consecutive_lessons ?? 1,
       topics: workspace.topics,
       mastery: workspace.mastery,
     });

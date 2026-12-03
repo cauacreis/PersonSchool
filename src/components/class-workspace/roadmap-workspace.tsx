@@ -4,11 +4,12 @@ import { useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  AlertCircle,
   ArrowDown,
   ArrowUp,
   Check,
+  Copy,
   Download,
+  FileText,
   Layers,
   Plus,
   Printer,
@@ -16,6 +17,9 @@ import {
   Trash2,
 } from "lucide-react";
 import { SelectablePill } from "@/components/ui/mastery-margin";
+import { FriendlyErrorAlert } from "@/components/ui/friendly-error-alert";
+import { MathText } from "@/components/ui/math-text";
+import { fetchAiWithRetry } from "@/lib/ai/fetch-with-retry";
 import {
   downloadTextFile,
   EMPHASIS_LABELS,
@@ -48,6 +52,63 @@ function emphasisToBand(emphasis: LessonEmphasis) {
   if (emphasis === "high") return "critical";
   if (emphasis === "condensed") return "proficient";
   return "developing";
+}
+
+function buildFallbackSiapText(
+  lesson: LessonRecord,
+  unitTitle: string,
+  topics: TopicRecord[]
+): string {
+  const topicMap = new Map(topics.map((t) => [t.id, t]));
+  const linkedTopics = lesson.topic_ids
+    .map((id) => topicMap.get(id))
+    .filter((t): t is TopicRecord => Boolean(t));
+  const bnccList = linkedTopics
+    .map((t) => t.bncc_code)
+    .filter((c): c is string => Boolean(c));
+  const topicNames = linkedTopics.map((t) => t.title).join(", ");
+  const practical = lesson.plan_content?.practicalFocus
+    ? ` Atividade prática aplicada: ${lesson.plan_content.practicalFocus}`
+    : "";
+  const bnccPart =
+    bnccList.length > 0 ? ` Habilidades BNCC: ${bnccList.join(", ")}.` : "";
+
+  return `Aula ${lesson.lesson_number} (${unitTitle}) — ${lesson.title}. Conteúdos trabalhados: ${
+    topicNames || lesson.title
+  }.${bnccPart} Metodologia: exposição dialogada com registro no quadro, resolução guiada de exemplos e prática orientada em sala.${practical} Verificação da aprendizagem por meio de exercícios e acompanhamento diagnóstico contínuo.`;
+}
+
+function buildPeriodSiapText(
+  classRecord: ClassRecord,
+  units: RoadmapUnitRecord[],
+  lessons: LessonRecord[],
+  topics: TopicRecord[]
+): string {
+  const topicMap = new Map(topics.map((t) => [t.id, t]));
+  const lines = [
+    `Registro Pedagógico (${classRecord.subject} — ${classRecord.title}):`,
+    "",
+  ];
+  for (const unit of units) {
+    const unitLessons = lessons.filter((l) => l.unit_id === unit.id);
+    const bnccs = [
+      ...new Set(
+        unitLessons.flatMap((l) =>
+          l.topic_ids
+            .map((id) => topicMap.get(id)?.bncc_code)
+            .filter((c): c is string => Boolean(c))
+        )
+      ),
+    ];
+    lines.push(
+      `• ${unit.title} (${unitLessons.length} aulas)${
+        bnccs.length > 0 ? ` [BNCC: ${bnccs.join(", ")}]` : ""
+      }: Trabalhado por meio de diagnóstico inicial da turma, aulas práticas, explicação guiada no quadro e atividades avaliativas contínuas (${unitLessons
+        .map((l) => l.title)
+        .join("; ")}).`
+    );
+  }
+  return lines.join("\n");
 }
 
 function buildLessonMarkdown(lesson: LessonRecord, unitTitle: string): string {
@@ -122,9 +183,21 @@ export function RoadmapWorkspace({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
   const [includeAssessmentOnGen, setIncludeAssessmentOnGen] = useState(true);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [showPeriodSiap, setShowPeriodSiap] = useState(false);
 
   const [roadmapRefineInput, setRoadmapRefineInput] = useState("");
   const [lessonRefineInput, setLessonRefineInput] = useState("");
+
+  async function copyToClipboard(key: string, text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 2200);
+    } catch {
+      setNoticeMsg("Selecione e copie o texto manualmente.");
+    }
+  }
 
   // Batch sequential generation state
   const [batchProgress, setBatchProgress] = useState<{
@@ -151,25 +224,29 @@ export function RoadmapWorkspace({
     setErrorMsg(null);
     setNoticeMsg(null);
     setBusyMsg(
-      "Construindo o roadmap do semestre com base nas dificuldades da turma..."
+      "Montando o plano de aulas do período com base nas dificuldades da turma..."
     );
     try {
-      const res = await fetch(
-        `/api/classes/${classRecord.id}/roadmap/generate`,
-        { method: "POST" }
-      );
-      const body = await res.json();
-      if (!res.ok) {
-        setErrorMsg(body.error || "Não foi possível gerar o roadmap.");
+      const { ok, data: body } = await fetchAiWithRetry<{
+        units?: RoadmapUnitRecord[];
+        lessons?: LessonRecord[];
+        summaryRationale?: string;
+      }>({
+        url: `/api/classes/${classRecord.id}/roadmap/generate`,
+        onRetryStatus: (attempt, max) =>
+          setBusyMsg(
+            `Servidores ocupados — tentando gerar novamente automaticamente (${attempt}/${max})...`
+          ),
+      });
+      if (!ok) {
+        setErrorMsg(body.error || "Não foi possível gerar o plano de aulas.");
         return;
       }
       setUnits(body.units || []);
       setLessons(body.lessons || []);
       setSelectedLessonId(body.lessons?.[0]?.id ?? null);
-      setNoticeMsg(body.summaryRationale || "Roadmap do semestre gerado.");
+      setNoticeMsg(body.summaryRationale || "Plano de aulas do período gerado.");
       router.refresh();
-    } catch {
-      setErrorMsg("Erro de rede ao gerar o roadmap.");
     } finally {
       setBusyMsg(null);
     }
@@ -281,27 +358,32 @@ export function RoadmapWorkspace({
   async function handleGenerateSingleLesson(lessonId: string) {
     setErrorMsg(null);
     setNoticeMsg(null);
-    setBusyMsg("Elaborando plano de aula estruturado...");
+    setBusyMsg("Elaborando plano de aula completo (prática, quadro, slides e SIAP)...");
     try {
-      const res = await fetch(`/api/lessons/${lessonId}/generate`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      const { ok, data: body } = await fetchAiWithRetry<{
+        lesson?: LessonRecord;
+        createdAssessment?: { assessment?: AssessmentRecord };
+      }>({
+        url: `/api/lessons/${lessonId}/generate`,
+        body: {
           includeAssessment: includeAssessmentOnGen,
           publishAssessment: false,
-        }),
+        },
+        onRetryStatus: (attempt, max) =>
+          setBusyMsg(
+            `Servidores ocupados — tentando novamente automaticamente (${attempt}/${max})...`
+          ),
       });
-      const body = await res.json();
-      if (!res.ok) {
+      if (!ok || !body.lesson) {
         setErrorMsg(body.error || "Não foi possível gerar esta aula.");
         return;
       }
 
       setLessons((prev) =>
-        prev.map((l) => (l.id === lessonId ? body.lesson : l))
+        prev.map((l) => (l.id === lessonId ? body.lesson! : l))
       );
       if (body.createdAssessment?.assessment) {
-        setAssessments((prev) => [...prev, body.createdAssessment.assessment]);
+        setAssessments((prev) => [...prev, body.createdAssessment!.assessment!]);
       }
       setNoticeMsg(
         includeAssessmentOnGen
@@ -309,8 +391,6 @@ export function RoadmapWorkspace({
           : "Plano de aula gerado."
       );
       router.refresh();
-    } catch {
-      setErrorMsg("Erro de rede ao gerar plano de aula.");
     } finally {
       setBusyMsg(null);
     }
@@ -492,19 +572,22 @@ export function RoadmapWorkspace({
       <div className="rounded-2xl border border-[var(--hairline)] bg-[var(--bg-card)] p-8">
         <Layers className="h-6 w-6 text-[var(--accent)]" strokeWidth={1.5} />
         <h2 className="mt-3 font-editorial text-2xl font-normal text-[var(--ink-primary)]">
-          Gerar roadmap do semestre
+          Gerar plano de aulas do período
         </h2>
         <p className="mt-2 max-w-2xl text-sm text-[var(--ink-secondary)]">
           {mastery.submittedCount > 0
             ? `Temos ${mastery.submittedCount} entregas avaliadas e média geral de ${formatPct(
                 mastery.classAveragePct
-              )}. A Etapa 1 organiza as ${classRecord.total_lessons} aulas reforçando os pré-requisitos críticos e espaçando revisões.`
-            : `Ainda não há diagnósticos respondidos. Você já pode gerar o roadmap inicial das ${classRecord.total_lessons} aulas pela ementa e recalibrar depois que os alunos responderem.`}
+              )}. Esta etapa organiza as ${classRecord.total_lessons} aulas (${classRecord.lessons_per_week ?? 2} por semana) reforçando o que a turma mais errou e sugerindo aulas práticas.`
+            : `Ainda não há diagnósticos respondidos. Você já pode gerar o plano inicial das ${classRecord.total_lessons} aulas (${classRecord.lessons_per_week ?? 2} por semana) pela ementa e ajustar depois que os alunos responderem.`}
         </p>
 
         {errorMsg ? (
-          <div className="mt-4 rounded-lg bg-[var(--mastery-critical-soft)] px-4 py-3 text-sm text-[var(--mastery-critical)]">
-            {errorMsg}
+          <div className="mt-4">
+            <FriendlyErrorAlert
+              message={errorMsg}
+              onRetry={handleGenerateRoadmap}
+            />
           </div>
         ) : null}
 
@@ -514,13 +597,16 @@ export function RoadmapWorkspace({
           onClick={handleGenerateRoadmap}
           className="mt-6 inline-flex h-11 items-center gap-2 rounded-lg bg-[var(--accent)] px-5 text-sm font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-60"
         >
-          {busyMsg ? busyMsg : "Gerar roadmap do semestre"}
+          {busyMsg ? busyMsg : "Gerar plano de aulas"}
         </button>
       </div>
     );
   }
 
   const pendingLessonsCount = lessons.filter((l) => l.status === "planned").length;
+  const lessonsPerWeek = classRecord.lessons_per_week ?? 2;
+  const consecutiveLessons = classRecord.consecutive_lessons ?? 1;
+  const periodSiapText = buildPeriodSiapText(classRecord, units, lessons, topics);
 
   return (
     <div className="space-y-6">
@@ -533,7 +619,7 @@ export function RoadmapWorkspace({
             onClick={handleGenerateRoadmap}
             className="inline-flex h-9 items-center rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-3.5 text-sm font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-raised)] disabled:opacity-50"
           >
-            Recalibrar roadmap
+            Atualizar plano de aulas
           </button>
 
           {pendingLessonsCount > 0 ? (
@@ -543,7 +629,7 @@ export function RoadmapWorkspace({
               onClick={() => handleBatchGenerate()}
               className="inline-flex h-9 items-center rounded-lg bg-[var(--accent)] px-4 text-sm font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50"
             >
-              Detalhar pendentes em lote ({pendingLessonsCount})
+              Detalhar pendentes ({pendingLessonsCount})
             </button>
           ) : null}
 
@@ -554,15 +640,56 @@ export function RoadmapWorkspace({
           />
         </div>
 
-        <Link
-          href={`/print/roadmap/${classRecord.id}`}
-          target="_blank"
-          className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-3 text-sm font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-raised)]"
-        >
-          <Printer className="h-4 w-4" strokeWidth={1.5} />
-          <span>Imprimir roadmap</span>
-        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowPeriodSiap((v) => !v)}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-3 text-sm font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-raised)]"
+          >
+            <FileText className="h-4 w-4" strokeWidth={1.5} />
+            <span>Texto para o SIAP</span>
+          </button>
+          <Link
+            href={`/print/roadmap/${classRecord.id}`}
+            target="_blank"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-3 text-sm font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-raised)]"
+          >
+            <Printer className="h-4 w-4" strokeWidth={1.5} />
+            <span>Imprimir plano geral</span>
+          </Link>
+        </div>
       </div>
+
+      {showPeriodSiap ? (
+        <div className="rounded-2xl border border-[var(--accent)]/30 bg-[var(--bg-card)] p-4 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-medium text-[var(--ink-primary)]">
+                Registro consolidado para o SIAP (Escola Pública)
+              </h3>
+              <p className="text-xs text-[var(--ink-muted)]">
+                Copie e cole no registro de conteúdos aplicados do período.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => copyToClipboard("period-siap", periodSiapText)}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 text-xs font-medium text-white hover:bg-[var(--accent-hover)]"
+            >
+              <Copy className="h-3.5 w-3.5" strokeWidth={1.5} />
+              <span>
+                {copiedKey === "period-siap" ? "Copiado!" : "Copiar texto"}
+              </span>
+            </button>
+          </div>
+          <textarea
+            readOnly
+            rows={5}
+            value={periodSiapText}
+            className="ps-input text-xs leading-relaxed"
+          />
+        </div>
+      ) : null}
 
       {/* Batch Progress */}
       {batchProgress ? (
@@ -599,13 +726,7 @@ export function RoadmapWorkspace({
       ) : null}
 
       {errorMsg ? (
-        <div
-          role="alert"
-          className="flex items-center gap-2 rounded-xl border border-[#E9BEBA] bg-[var(--mastery-critical-soft)] px-4 py-3 text-sm text-[var(--mastery-critical)]"
-        >
-          <AlertCircle className="h-4 w-4 shrink-0" strokeWidth={1.5} />
-          <span>{errorMsg}</span>
-        </div>
+        <FriendlyErrorAlert message={errorMsg} />
       ) : null}
 
       {busyMsg || noticeMsg ? (
@@ -617,7 +738,7 @@ export function RoadmapWorkspace({
         </div>
       ) : null}
 
-      {/* Global Roadmap AI Refinement */}
+      {/* Global Plan AI Refinement */}
       <form
         onSubmit={handleRefineRoadmap}
         className="flex flex-col gap-3 rounded-xl border border-[var(--hairline)] bg-[var(--bg-card)] p-4 sm:flex-row sm:items-center"
@@ -626,7 +747,7 @@ export function RoadmapWorkspace({
           type="text"
           value={roadmapRefineInput}
           onChange={(e) => setRoadmapRefineInput(e.target.value)}
-          placeholder="Pedir mudança no roadmap completo (ex: adicione mais uma aula prática antes da primeira prova)"
+          placeholder="Pedir mudança no plano de aulas completo (ex: adicione mais uma aula prática antes da primeira prova)"
           className="ps-input flex-1"
         />
         <button
@@ -634,7 +755,7 @@ export function RoadmapWorkspace({
           disabled={Boolean(busyMsg) || roadmapRefineInput.trim().length < 4}
           className="inline-flex h-10 shrink-0 items-center justify-center rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-4 text-sm font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-raised)] disabled:opacity-50"
         >
-          Ajustar roadmap via IA
+          Ajustar plano via IA
         </button>
       </form>
 
@@ -684,6 +805,15 @@ export function RoadmapWorkspace({
                 <div className="mt-3 space-y-2">
                   {unitLessons.map((lesson) => {
                     const isSelected = lesson.id === selectedLessonId;
+                    const weekNum =
+                      Math.floor((lesson.lesson_number - 1) / lessonsPerWeek) +
+                      1;
+                    const posInWeek =
+                      ((lesson.lesson_number - 1) % lessonsPerWeek) + 1;
+                    const meetingNum =
+                      consecutiveLessons > 1
+                        ? Math.ceil(posInWeek / consecutiveLessons)
+                        : null;
                     return (
                       <div
                         key={lesson.id}
@@ -702,6 +832,10 @@ export function RoadmapWorkspace({
                           >
                             <div className="flex flex-wrap items-center gap-2 font-mono-num text-[11px] text-[var(--ink-muted)]">
                               <span>Aula {lesson.lesson_number}</span>
+                              <span>
+                                · Sem. {weekNum}
+                                {meetingNum ? ` (Enc. ${meetingNum})` : ""}
+                              </span>
                               <span>· {lesson.duration_min} min</span>
                               <span>
                                 · {LESSON_TYPE_LABELS[lesson.lesson_type]}
@@ -713,6 +847,15 @@ export function RoadmapWorkspace({
                           </button>
 
                           <div className="flex items-center gap-1">
+                            <Link
+                              href={`/print/lesson/${lesson.id}`}
+                              target="_blank"
+                              aria-label="Imprimir esta aula"
+                              title="Imprimir esta aula"
+                              className="inline-flex h-6 w-6 items-center justify-center rounded text-[var(--ink-muted)] hover:bg-[var(--bg-raised)] hover:text-[var(--ink-primary)]"
+                            >
+                              <Printer className="h-3.5 w-3.5" strokeWidth={1.5} />
+                            </Link>
                             <button
                               type="button"
                               aria-label="Mover aula para cima"
@@ -969,19 +1112,55 @@ export function RoadmapWorkspace({
 
               {/* Generate or Edit 5-block Lesson Plan */}
               {!selectedLesson.plan_content ? (
-                <div className="mt-6 rounded-xl border border-dashed border-[var(--hairline-strong)] bg-[var(--bg-surface)] p-6 text-center">
+                <div className="mt-6 rounded-xl border border-dashed border-[var(--hairline-strong)] bg-[var(--bg-surface)] p-6 text-center space-y-4">
                   <p className="text-sm text-[var(--ink-secondary)]">
-                    Esta aula ainda está apenas no roadmap macro. Gere o roteiro completo em 5 blocos (objetivos, aquecimento, exposição guiada nos erros da turma, prática ativa, exit ticket e tarefa).
+                    Esta aula ainda não foi detalhada. Gere o conteúdo completo (aula prática sugerida, texto para passar no quadro, roteiro/prompt de slides, questões e registro para o SIAP).
                   </p>
                   <button
                     type="button"
                     disabled={Boolean(busyMsg) || Boolean(batchProgress)}
                     onClick={() => handleGenerateSingleLesson(selectedLesson.id)}
-                    className="mt-4 inline-flex h-10 items-center gap-2 rounded-lg bg-[var(--accent)] px-4 text-sm font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-60"
+                    className="inline-flex h-10 items-center gap-2 rounded-lg bg-[var(--accent)] px-4 text-sm font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-60"
                   >
                     <Check className="h-4 w-4" strokeWidth={1.5} />
-                    <span>Gerar pacote completo desta aula</span>
+                    <span>Gerar conteúdo completo desta aula</span>
                   </button>
+
+                  <div className="rounded-lg border border-[var(--hairline)] bg-[var(--bg-page)] p-3 text-left">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-medium text-[var(--ink-primary)]">
+                        Registro rápido para o SIAP
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          copyToClipboard(
+                            `siap-${selectedLesson.id}`,
+                            buildFallbackSiapText(
+                              selectedLesson,
+                              selectedUnit?.title || "Unidade",
+                              topics
+                            )
+                          )
+                        }
+                        className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent)] hover:underline"
+                      >
+                        <Copy className="h-3 w-3" strokeWidth={1.5} />
+                        <span>
+                          {copiedKey === `siap-${selectedLesson.id}`
+                            ? "Copiado!"
+                            : "Copiar para o SIAP"}
+                        </span>
+                      </button>
+                    </div>
+                    <p className="mt-1 text-xs text-[var(--ink-secondary)]">
+                      {buildFallbackSiapText(
+                        selectedLesson,
+                        selectedUnit?.title || "Unidade",
+                        topics
+                      )}
+                    </p>
+                  </div>
                 </div>
               ) : (
                 <div className="mt-6 space-y-6">
@@ -994,7 +1173,7 @@ export function RoadmapWorkspace({
                       type="text"
                       value={lessonRefineInput}
                       onChange={(e) => setLessonRefineInput(e.target.value)}
-                      placeholder="Ajustar esta aula via IA (ex: troque o exemplo por um caso de loja, reduza para 40 min)"
+                      placeholder="Ajustar esta aula via IA (ex: troque o exemplo por um caso prático, reduza para 40 min)"
                       className="ps-input flex-1 text-sm"
                     />
                     <button
@@ -1007,6 +1186,163 @@ export function RoadmapWorkspace({
                       Refinar aula
                     </button>
                   </form>
+
+                  {/* Practical focus + Board content + Slides + SIAP */}
+                  <div className="rounded-xl border border-[var(--accent)]/30 bg-[var(--accent-soft)] p-4 space-y-2">
+                    <h4 className="text-sm font-medium text-[var(--accent)]">
+                      Sugestão de aula prática
+                    </h4>
+                    <textarea
+                      rows={2}
+                      value={
+                        selectedLesson.plan_content.practicalFocus ||
+                        "Atividade prática em duplas conectada ao cotidiano."
+                      }
+                      onChange={(e) =>
+                        updateActivePlan((p) => ({
+                          ...p,
+                          practicalFocus: e.target.value,
+                        }))
+                      }
+                      className="ps-input text-sm bg-white"
+                    />
+                  </div>
+
+                  <div className="rounded-xl border border-[var(--hairline)] bg-[var(--bg-surface)] p-4 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <h4 className="text-sm font-medium text-[var(--ink-primary)]">
+                        Conteúdo pronto para passar no quadro
+                      </h4>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          copyToClipboard(
+                            `board-${selectedLesson.id}`,
+                            selectedLesson.plan_content?.boardSummary || ""
+                          )
+                        }
+                        className="inline-flex items-center gap-1 rounded border border-[var(--hairline-strong)] bg-[var(--bg-card)] px-2.5 py-1 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-raised)]"
+                      >
+                        <Copy className="h-3 w-3" strokeWidth={1.5} />
+                        <span>
+                          {copiedKey === `board-${selectedLesson.id}`
+                            ? "Copiado!"
+                            : "Copiar quadro"}
+                        </span>
+                      </button>
+                    </div>
+                    <textarea
+                      rows={5}
+                      value={selectedLesson.plan_content.boardSummary || ""}
+                      onChange={(e) =>
+                        updateActivePlan((p) => ({
+                          ...p,
+                          boardSummary: e.target.value,
+                        }))
+                      }
+                      className="ps-input text-sm"
+                    />
+                  </div>
+
+                  {selectedLesson.plan_content.slideDeck ? (
+                    <div className="rounded-xl border border-[var(--hairline)] bg-[var(--bg-surface)] p-4 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h4 className="text-sm font-medium text-[var(--ink-primary)]">
+                          Roteiro e prompt para gerar slides
+                        </h4>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            copyToClipboard(
+                              `slides-${selectedLesson.id}`,
+                              selectedLesson.plan_content?.slideDeck
+                                ?.slideGenerationPrompt || ""
+                            )
+                          }
+                          className="inline-flex items-center gap-1 rounded border border-[var(--hairline-strong)] bg-[var(--bg-card)] px-2.5 py-1 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-raised)]"
+                        >
+                          <Copy className="h-3 w-3" strokeWidth={1.5} />
+                          <span>
+                            {copiedKey === `slides-${selectedLesson.id}`
+                              ? "Prompt copiado!"
+                              : "Copiar prompt de slides"}
+                          </span>
+                        </button>
+                      </div>
+                      <p className="rounded-lg bg-[var(--bg-page)] p-2.5 text-xs text-[var(--ink-secondary)]">
+                        <strong>Prompt pronto: </strong>
+                        {selectedLesson.plan_content.slideDeck.slideGenerationPrompt}
+                      </p>
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        {selectedLesson.plan_content.slideDeck.slides.map((s) => (
+                          <div
+                            key={s.slideNumber}
+                            className="rounded-lg border border-[var(--hairline)] bg-[var(--bg-card)] p-2.5 text-xs space-y-1"
+                          >
+                            <p className="font-medium text-[var(--ink-primary)]">
+                              Slide {s.slideNumber}: {s.title}
+                            </p>
+                            <ul className="list-disc pl-4 text-[var(--ink-secondary)]">
+                              {s.bulletPoints.map((bp, i) => (
+                                <li key={i}>{bp}</li>
+                              ))}
+                            </ul>
+                            <p className="text-[11px] text-[var(--accent)]">
+                              Imagem sugerida: {s.visualSuggestion}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
+
+                  <div className="rounded-xl border border-[var(--hairline)] bg-[var(--bg-surface)] p-4 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <h4 className="text-sm font-medium text-[var(--ink-primary)]">
+                        Mensagem pronta para o SIAP (Escola Pública)
+                      </h4>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          copyToClipboard(
+                            `siap-${selectedLesson.id}`,
+                            selectedLesson.plan_content?.siapSummary ||
+                              buildFallbackSiapText(
+                                selectedLesson,
+                                selectedUnit?.title || "Unidade",
+                                topics
+                              )
+                          )
+                        }
+                        className="inline-flex items-center gap-1 rounded bg-[var(--accent)] px-2.5 py-1 text-xs font-medium text-white hover:bg-[var(--accent-hover)]"
+                      >
+                        <Copy className="h-3 w-3" strokeWidth={1.5} />
+                        <span>
+                          {copiedKey === `siap-${selectedLesson.id}`
+                            ? "Copiado!"
+                            : "Copiar para o SIAP"}
+                        </span>
+                      </button>
+                    </div>
+                    <textarea
+                      rows={3}
+                      value={
+                        selectedLesson.plan_content.siapSummary ||
+                        buildFallbackSiapText(
+                          selectedLesson,
+                          selectedUnit?.title || "Unidade",
+                          topics
+                        )
+                      }
+                      onChange={(e) =>
+                        updateActivePlan((p) => ({
+                          ...p,
+                          siapSummary: e.target.value,
+                        }))
+                      }
+                      className="ps-input text-xs"
+                    />
+                  </div>
 
                   {/* Block 1: Objectives */}
                   <div className="rounded-xl border border-[var(--hairline)] bg-[var(--bg-surface)] p-4">
@@ -1033,7 +1369,7 @@ export function RoadmapWorkspace({
                   <div className="rounded-xl border border-[var(--hairline)] bg-[var(--bg-surface)] p-4 space-y-3">
                     <div className="flex items-center justify-between">
                       <h4 className="text-sm font-medium text-[var(--ink-primary)]">
-                        1. Aquecimento e prática de recuperação
+                        1. Aquecimento e revisão inicial
                       </h4>
                       <span className="font-mono-num text-xs text-[var(--ink-muted)]">
                         {selectedLesson.plan_content.warmupRetrieval.durationMin}{" "}
@@ -1081,7 +1417,7 @@ export function RoadmapWorkspace({
                   <div className="rounded-xl border border-[var(--hairline)] bg-[var(--bg-surface)] p-4 space-y-4">
                     <div className="flex items-center justify-between">
                       <h4 className="text-sm font-medium text-[var(--ink-primary)]">
-                        2. Exposição guiada focada nas lacunas
+                        2. Explicação guiada para as dificuldades da turma
                       </h4>
                       <span className="font-mono-num text-xs text-[var(--ink-muted)]">
                         {
@@ -1154,13 +1490,13 @@ export function RoadmapWorkspace({
                                 Quadro:{" "}
                               </span>
                               <span className="text-[var(--ink-secondary)]">
-                                {chunk.boardNotes}
+                                <MathText text={chunk.boardNotes} />
                               </span>
                             </div>
                           </div>
                           <div className="rounded bg-[var(--bg-surface)] p-2.5 text-xs text-[var(--ink-primary)]">
                             <span className="font-medium">Exemplo resolvido: </span>
-                            {chunk.workedExample}
+                            <MathText text={chunk.workedExample} />
                           </div>
                         </div>
                       )
@@ -1171,7 +1507,7 @@ export function RoadmapWorkspace({
                   <div className="rounded-xl border border-[var(--hairline)] bg-[var(--bg-surface)] p-4 space-y-3">
                     <div className="flex items-center justify-between">
                       <h4 className="text-sm font-medium text-[var(--ink-primary)]">
-                        3. Prática ativa e checagem final (Exit Ticket)
+                        3. Prática em sala e checagem final
                       </h4>
                       <span className="font-mono-num text-xs text-[var(--ink-muted)]">
                         {selectedLesson.plan_content.activePractice.durationMin}{" "}
@@ -1190,10 +1526,11 @@ export function RoadmapWorkspace({
                               Atividade {aIdx + 1} · {act.difficulty}
                             </p>
                             <p className="mt-1 text-[var(--ink-primary)]">
-                              {act.prompt}
+                              <MathText text={act.prompt} />
                             </p>
                             <p className="mt-1.5 text-xs text-[var(--ink-secondary)]">
-                              Resolução esperada: {act.expectedSolution}
+                              Resolução esperada:{" "}
+                              <MathText text={act.expectedSolution} />
                             </p>
                           </div>
                         )
@@ -1202,7 +1539,7 @@ export function RoadmapWorkspace({
 
                     <div className="rounded-lg border border-[var(--accent)] bg-[var(--accent-soft)] p-3 text-xs text-[var(--ink-primary)]">
                       <p className="font-medium text-[var(--accent)]">
-                        Exit Ticket (últimos 3 min)
+                        Pergunta rápida de saída (últimos 3 min)
                       </p>
                       <p className="mt-1">
                         {
@@ -1223,7 +1560,7 @@ export function RoadmapWorkspace({
                   {/* Block 5: Homework & Spacing */}
                   <div className="rounded-xl border border-[var(--hairline)] bg-[var(--bg-surface)] p-4 space-y-2 text-sm">
                     <h4 className="font-medium text-[var(--ink-primary)]">
-                      4. Tarefa, diferenciação e revisão espaçada
+                      4. Tarefa, apoio e revisão futura
                     </h4>
                     <p className="text-xs text-[var(--ink-secondary)]">
                       <strong className="font-medium text-[var(--ink-primary)]">

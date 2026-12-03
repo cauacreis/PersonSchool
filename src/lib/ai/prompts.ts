@@ -7,8 +7,9 @@ import type {
 
 export const PEDAGOGICAL_SYSTEM_PROMPT = [
   "Você é um especialista sênior em design instrucional e ciência da aprendizagem, escrevendo em português do Brasil claro, direto e prático para professores reais.",
-  "Aplique rigorosamente princípios baseados em evidência: Backward Design (UbD - Wiggins & McTighe), Nove Eventos de Gagné, Teoria da Carga Cognitiva, Prática de Recuperação (Retrieval Practice), Repetição Espaçada, Ensino para Maestria (Bloom) e Taxonomia de Bloom.",
-  "Evite linguagem vaga, clichês motivacionais ou jargões vazios. Produza instruções concretas, exemplos resolvidos reais, distratores plausíveis que revelem erros específicos dos alunos e rubricas objetivas.",
+  "Aplique rigorosamente princípios baseados em evidência: planejamento por objetivos claros, prática de recuperação, revisão espaçada e exemplos concretos.",
+  "Evite linguagem vaga, clichês motivacionais ou jargões acadêmicos difíceis para o professor. Produza instruções concretas, exemplos resolvidos reais, distratores plausíveis que revelem erros específicos dos alunos e critérios objetivos.",
+  "Para expressões matemáticas, frações, potências e unidades científicas, use sempre LaTeX válido entre `$...$` com chaves nos expoentes (ex.: `$\\frac{1}{2}$`, `$-3 + 2 \\times (\\frac{1}{2} - \\frac{3}{4})$`, `$10^{-6}\\text{ kg}$`, `$9 \\times 10^{15}$`). Nunca use `*` para multiplicação nem deixe comandos como `\\times` ou `10^-6` fora de `$...$`.",
   "Nunca invente códigos BNCC. Inclua códigos BNCC apenas quando solicitado explicitamente e quando tiver certeza do código real; caso contrário retorne null.",
 ].join("\n");
 
@@ -94,7 +95,8 @@ Regras de elaboração:
 2. Mescle questões objetivas ("multiple_choice", cerca de 65%-70%) e dissertativas curtas ("open_ended", cerca de 30%-35%).
 3. Em toda questão objetiva: forneça exatamente 4 alternativas plausíveis. Os distratores devem refletir erros reais de raciocínio (não opções absurdas) e descreva o erro em distractorRationale.
 4. Em toda questão dissertativa: peça justificativa curta ou resolução de passo intermediário, preencha expectedAnswer e uma rubrica objetiva (excellent, partial, insufficient) + commonMisconceptions.
-5. Nunca entregue dicas óbvias da resposta no enunciado.`;
+5. Quando uma imagem/diagrama didático ajudar (especialmente em Física, Biologia, Geografia, Geometria ou Química), preencha suggestedImageQuery com um termo objetivo de busca (ex: "plano inclinado fisica diagrama"); caso contrário retorne null.
+6. Nunca entregue dicas óbvias da resposta no enunciado.`;
 }
 
 export function buildGradingBatchPrompt(params: {
@@ -124,6 +126,7 @@ Regras:
 2. Resposta em branco ou sem relação com o pedido recebe scorePct = 0.
 3. Baseie a nota estritamente na rubrica e na resposta esperada (0 a 100).
 4. Em detectedMisconceptions, cite de forma curta os erros conceituais concretos presentes na resposta (ex: "Confundiu sinal na distributiva", "Trocou numerador por denominador"). Se acertou sem erros, retorne [].
+5. Em improvementPoints, escreva de 1 a 3 orientações diretas para o próprio aluno explicando o que ele precisa melhorar ou revisar nesta questão.
 
 ${serialized}`;
 }
@@ -133,15 +136,25 @@ export function buildRoadmapPrompt(params: {
   educationLevel?: string | null;
   totalLessons: number;
   lessonDurationMin: number;
+  lessonsPerWeek?: number;
+  consecutiveLessons?: number;
   topics: TopicRecord[];
   mastery: MasteryReport;
 }): string {
-  return `Construa o ROADMAP COMPLETO DO SEMESTRE utilizando Backward Design (UbD) e Ensino para Maestria, calibrado pelos dados reais de diagnóstico da turma.
+  const perWeek = params.lessonsPerWeek ?? 2;
+  const consecutive = params.consecutiveLessons ?? 1;
+  const scheduleNote =
+    consecutive > 1
+      ? `${perWeek} aulas por semana em blocos de ${consecutive} aulas seguidas (geminadas) por encontro`
+      : `${perWeek} aulas por semana (1 aula por encontro)`;
+
+  return `Construa o PLANO DE AULAS COMPLETO DO PERÍODO calibrado pelos dados reais de diagnóstico da turma.
 
 Disciplina: ${params.subject}
 Nível: ${params.educationLevel || "Livre / não especificado"}
 Total exato de aulas a distribuir: ${params.totalLessons} (numeração sequencial de 1 a ${params.totalLessons})
 Duração padrão por aula: ${params.lessonDurationMin} minutos
+Organização semanal do professor: ${scheduleNote}
 
 Tópicos indexados:
 ${formatTopicsForPrompt(params.topics)}
@@ -151,10 +164,12 @@ ${formatMasteryForPrompt(params.mastery)}
 
 Regras obrigatórias:
 1. A soma das aulas em todas as unidades deve ser EXATAMENTE ${params.totalLessons}, numeradas continuamente de 1 até ${params.totalLessons}.
-2. Se algum tópico de pré-requisito ou base estiver com média < 60% ou muitos alunos críticos, aloque aulas explícitas de nivelamento ("lessonType": "leveling", "emphasis": "high") no início antes de avançar.
-3. Tópicos com média >= 82% podem receber aulas mais enxutas ("emphasis": "condensed") para liberar tempo onde a turma mais precisa.
-4. Insira revisões espaçadas ("lessonType": "review") e marcos avaliativos ("lessonType": "assessment") ao longo das unidades.
-5. Em diagnosticRationale de cada aula, cite explicitamente os percentuais/equívocos reais que justificam a ênfase escolhida (ou explique quando ainda não houver dados).`;
+2. Respeite a cadência semanal (${scheduleNote}): quando houver aulas seguidas/geminadas (${consecutive} aulas seguidas), organize a sequência para que teoria + atividade prática ou diagnóstico caibam naturalmente nos encontros da semana.
+3. Se algum tópico de pré-requisito ou base estiver com média < 60% ou muitos alunos críticos, aloque aulas explícitas de reforço inicial ("lessonType": "leveling", "emphasis": "high") no início antes de avançar.
+4. Tópicos com média >= 82% podem receber aulas mais enxutas ("emphasis": "condensed") para liberar tempo onde a turma mais precisa.
+5. Insira revisões programadas ("lessonType": "review") e avaliações ("lessonType": "assessment") ao longo das unidades.
+6. Por padrão, priorize aulas com componente prático/aplicado nos títulos e justificativas.
+7. Em diagnosticRationale de cada aula, cite de forma simples os percentuais/equívocos reais que justificam a ênfase escolhida (ou explique quando ainda não houver dados).`;
 }
 
 export function buildLessonPackagePrompt(params: {
@@ -193,10 +208,14 @@ ${params.previousLessonsSummary || "Primeira aula do cronograma."}
 Dados reais de lacunas da turma:
 ${formatMasteryForPrompt(params.mastery)}
 
-Instruções de tempo e profundidade:
+Instruções de tempo, prática, quadro, slides e SIAP:
 - A soma aproximada das durações (warmupRetrieval.durationMin + guidedInstruction.durationMin + activePractice.durationMin) deve respeitar ${params.lesson.duration_min} minutos.
-- Em guidedInstruction.chunks, enfrente diretamente os equívocos listados nos dados da turma com exemplos resolvidos passo a passo (workedExample) e notas prontas para o quadro (boardNotes).
-- Em activePractice, inclua exercícios graduados (base, intermediario, desafio) com gabarito comentado e um Exit Ticket objetivo de fim de aula.`;
+- POR PADRÃO, sugira uma aula prática/aplicada envolvente em "practicalFocus" (experimento, oficina, estudo de caso, desafio em duplas ou simulação ligada ao dia a dia dos alunos).
+- Em "boardSummary", escreva o conteúdo completo e organizado exatamente como o professor deve passar no quadro/lousa (título, tópicos-chave, fórmulas/regras e exemplo resolvido).
+- Em "slideDeck", forneça um "slideGenerationPrompt" completo pronto para gerar slides (Canva/Gamma/PowerPoint) e de 4 a 7 slides com título, tópicos curtos e sugestão de imagem/esquema visual para cada slide.
+- Em "siapSummary", redija um parágrafo formal e objetivo pronto para o professor colar no sistema SIAP / diário de classe de escola pública, descrevendo o conteúdo trabalhado, os objetivos e a metodologia aplicada em sala.
+- Em guidedInstruction.chunks, enfrente diretamente os equívocos listados nos dados da turma com exemplos resolvidos passo a passo (workedExample) e anotações claras para o quadro (boardNotes).
+- Em activePractice, inclua exercícios graduados (base, intermediario, desafio) com gabarito comentado e uma verificação rápida de fim de aula (exitTicket).`;
 }
 
 export function buildTargetedAssessmentPrompt(params: {
@@ -209,13 +228,23 @@ export function buildTargetedAssessmentPrompt(params: {
   focusTopicIndexes: number[];
   mastery: MasteryReport;
   lessonContext?: string;
+  avoidPrompts?: string[];
+  studentFocusNote?: string;
 }): string {
   const typeLabel: Record<AssessmentType, string> = {
     diagnostic: "AVALIAÇÃO DIAGNÓSTICA",
     homework: "TAREFA / LISTA DE EXERCÍCIOS",
     exam: "PROVA / AVALIAÇÃO SOMATIVA",
-    review: "REVISÃO ESPAÇADA",
+    review: "REVISÃO PROGRAMADA",
   };
+
+  const avoidBlock =
+    params.avoidPrompts && params.avoidPrompts.length > 0
+      ? `\nNÃO repita nem faça paráfrase óbvia destas questões já aplicadas (crie questões diferentes com novos contextos/números sobre o mesmo tema):\n${params.avoidPrompts
+          .slice(0, 12)
+          .map((p, i) => `${i + 1}. ${p.slice(0, 140)}`)
+          .join("\n")}`
+      : "";
 
   return `Crie uma ${typeLabel[params.assessmentType]} pronta para aplicação online ou impressão, direcionada pelas lacunas reais atuais da turma.
 
@@ -225,6 +254,8 @@ Título sugerido: ${params.titleHint || "Definir título claro e específico"}
 Quantidade de questões: ${params.questionCount}
 Índices de tópicos prioritários: ${params.focusTopicIndexes.join(", ") || "Todos"}
 ${params.lessonContext ? `Contexto da aula/unidade: ${params.lessonContext}` : ""}
+${params.studentFocusNote ? `Foco personalizado do aluno: ${params.studentFocusNote}` : ""}
+${avoidBlock}
 
 Tópicos indexados:
 ${formatTopicsForPrompt(params.topics)}
@@ -233,7 +264,8 @@ Desempenho e equívocos reais da turma:
 ${formatMasteryForPrompt(params.mastery)}
 
 Regras:
-1. Ataque exatamente os tópicos com menor domínio e os equívocos registrados, mesclando objetivas (4 alternativas + distratores explicados) e dissertativas (expectedAnswer + rubrica em 3 níveis).
-2. Para "review", inclua prática intercalada retomando conceitos mais antigos junto aos recentes.
-3. Para "exam", mantenha progressão de complexidade na Taxonomia de Bloom (compreensão -> aplicação -> análise).`;
+1. Ataque exatamente os tópicos com menor domínio e os equívocos registrados, mesclando objetivas (4 alternativas + distratores explicados) e dissertativas (expectedAnswer + critérios de correção em 3 níveis).
+2. Quando uma imagem/diagrama didático ajudar na questão, preencha suggestedImageQuery; caso contrário retorne null.
+3. Para "review", inclua prática intercalada retomando conceitos mais antigos junto aos recentes.
+4. Para "exam", mantenha progressão de complexidade (compreensão -> aplicação -> análise).`;
 }

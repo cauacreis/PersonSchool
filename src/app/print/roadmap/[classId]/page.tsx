@@ -30,14 +30,18 @@ export default async function PrintRoadmapPage({
       <article className="print-sheet mx-auto my-8 max-w-[210mm] rounded-xl border border-[var(--hairline)] bg-white p-10 text-[#111111] shadow-sm">
         <header className="border-b border-[#d4d4d4] pb-4">
           <p className="text-xs text-[#555555]">
-            {workspace.classRecord.subject} · {workspace.classRecord.education_level || "Planejamento Semestral"}
+            {workspace.classRecord.subject} · {workspace.classRecord.education_level || "Planejamento do Período"}
           </p>
           <h1 className="mt-1 font-editorial text-2xl font-normal">
-            Roadmap do Semestre — {workspace.classRecord.title}
+            Plano de Aulas — {workspace.classRecord.title}
           </h1>
           <p className="mt-1 font-mono-num text-xs text-[#555555]">
-            {workspace.lessons.length} aulas · {workspace.classRecord.lesson_duration_min} min · Média diagnóstica atual:{" "}
-            {formatPct(workspace.mastery.classAveragePct)}
+            {workspace.lessons.length} aulas · {workspace.classRecord.lesson_duration_min} min ·{" "}
+            {workspace.classRecord.lessons_per_week ?? 2} aulas/semana
+            {(workspace.classRecord.consecutive_lessons ?? 1) > 1
+              ? ` (${workspace.classRecord.consecutive_lessons} seguidas)`
+              : ""}{" "}
+            · Média atual: {formatPct(workspace.mastery.classAveragePct)}
           </p>
         </header>
 

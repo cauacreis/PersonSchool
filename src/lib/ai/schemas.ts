@@ -76,6 +76,12 @@ export const AssessmentQuestionAISchema = z.object({
     })
     .nullable()
     .describe("Rubrica para open_ended; null para multiple_choice."),
+  suggestedImageQuery: z
+    .string()
+    .nullable()
+    .describe(
+      "Consulta curta para buscar uma imagem/diagrama didático se ajudar na questão (ex: plano inclinado fisica); null se não precisar."
+    ),
   points: z.number().describe("Peso da questão (entre 0.5 e 10)."),
 });
 
@@ -96,6 +102,11 @@ export const OpenEndedGradingBatchSchema = z.object({
       detectedMisconceptions: z
         .array(z.string())
         .describe("Lista concisa de equívocos observados. Vazio se não houver."),
+      improvementPoints: z
+        .array(z.string())
+        .describe(
+          "1 a 3 orientações diretas para o aluno sobre o que precisa estudar ou corrigir."
+        ),
     })
   ),
 });
@@ -127,7 +138,39 @@ export const SemesterRoadmapSchema = z.object({
 });
 
 export const DetailedLessonPlanSchema = z.object({
-  objectives: z.array(z.string()).describe("2 a 5 objetivos observáveis (Bloom)."),
+  objectives: z.array(z.string()).describe("2 a 5 objetivos observáveis."),
+  practicalFocus: z
+    .string()
+    .describe(
+      "Sugestão principal de aula prática, experimento, oficina ou aplicação real em sala."
+    ),
+  boardSummary: z
+    .string()
+    .describe(
+      "Conteúdo estruturado e completo pronto para o professor escrever no quadro (título, conceitos, fórmulas e exemplo-chave)."
+    ),
+  slideDeck: z.object({
+    slideGenerationPrompt: z
+      .string()
+      .describe(
+        "Prompt pronto para colar em geradores de slides (Gamma, Canva, PowerPoint Copilot) com tema, público e estrutura."
+      ),
+    slides: z.array(
+      z.object({
+        slideNumber: z.number(),
+        title: z.string(),
+        bulletPoints: z.array(z.string()),
+        visualSuggestion: z
+          .string()
+          .describe("Sugestão de imagem, gráfico ou esquema visual para o slide."),
+      })
+    ),
+  }),
+  siapSummary: z
+    .string()
+    .describe(
+      "Texto objetivo e formal pronto para colar no registro de aula / SIAP de escola pública explicando conteúdo e metodologia aplicada."
+    ),
   warmupRetrieval: z.object({
     durationMin: z.number(),
     activity: z.string(),
@@ -280,11 +323,64 @@ export function normalizeSemesterRoadmap(
 export function normalizeLessonPlan(
   raw: z.infer<typeof DetailedLessonPlanSchema>
 ): z.infer<typeof DetailedLessonPlanSchema> {
+  const objectives =
+    raw.objectives.length > 0
+      ? raw.objectives
+      : ["Compreender o conceito central da aula"];
+
+  const chunks =
+    raw.guidedInstruction.chunks.length > 0
+      ? raw.guidedInstruction.chunks
+      : [
+          {
+            title: "Conceito central",
+            explanation: "Apresentação guiada do conteúdo.",
+            misconceptionAddressed: "Erros frequentes identificados.",
+            workedExample: "Exemplo passo a passo.",
+            boardNotes: "Resumo para o quadro.",
+          },
+        ];
+
+  const defaultBoard = chunks
+    .map((c) => `${c.title}\n${c.boardNotes}`)
+    .join("\n\n");
+
+  const slides =
+    raw.slideDeck?.slides && raw.slideDeck.slides.length > 0
+      ? raw.slideDeck.slides.map((s, idx) => ({
+          slideNumber: idx + 1,
+          title: s.title || `Slide ${idx + 1}`,
+          bulletPoints:
+            Array.isArray(s.bulletPoints) && s.bulletPoints.length > 0
+              ? s.bulletPoints
+              : ["Ponto principal do tema"],
+          visualSuggestion:
+            s.visualSuggestion || "Esquema visual ilustrativo do tema",
+        }))
+      : [
+          {
+            slideNumber: 1,
+            title: chunks[0].title,
+            bulletPoints: objectives.slice(0, 3),
+            visualSuggestion: "Imagem introdutória conectada ao cotidiano",
+          },
+        ];
+
   return {
-    objectives:
-      raw.objectives.length > 0
-        ? raw.objectives
-        : ["Compreender o conceito central da aula"],
+    objectives,
+    practicalFocus:
+      raw.practicalFocus?.trim() ||
+      "Dinâmica prática em duplas aplicando o conceito em situações do cotidiano.",
+    boardSummary: raw.boardSummary?.trim() || defaultBoard,
+    slideDeck: {
+      slideGenerationPrompt:
+        raw.slideDeck?.slideGenerationPrompt?.trim() ||
+        `Crie uma apresentação didática clara com ${slides.length} slides sobre ${chunks[0].title}, incluindo exemplos visuais e exercícios práticos.`,
+      slides,
+    },
+    siapSummary:
+      raw.siapSummary?.trim() ||
+      `Aula ministrada com foco em ${objectives[0]}, por meio de exposição dialogada no quadro, resolução guiada de exemplos e atividade prática em sala.`,
     warmupRetrieval: {
       ...raw.warmupRetrieval,
       durationMin: Math.max(
@@ -301,18 +397,7 @@ export function normalizeLessonPlan(
         5,
         Math.min(120, Math.round(raw.guidedInstruction.durationMin || 20))
       ),
-      chunks:
-        raw.guidedInstruction.chunks.length > 0
-          ? raw.guidedInstruction.chunks
-          : [
-              {
-                title: "Conceito central",
-                explanation: "Apresentação guiada do conteúdo.",
-                misconceptionAddressed: "Erros frequentes identificados.",
-                workedExample: "Exemplo passo a passo.",
-                boardNotes: "Resumo para o quadro.",
-              },
-            ],
+      chunks,
     },
     activePractice: {
       ...raw.activePractice,

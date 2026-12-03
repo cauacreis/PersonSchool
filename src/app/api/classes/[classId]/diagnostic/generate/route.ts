@@ -10,6 +10,8 @@ export const maxDuration = 60;
 const GenerateDiagnosticSchema = z.object({
   questionCount: z.number().int().min(4).max(20).default(10),
   publishImmediately: z.boolean().default(false),
+  twoStageDiagnostic: z.boolean().default(true),
+  antiCheatEnabled: z.boolean().default(true),
 });
 
 export async function POST(
@@ -66,6 +68,9 @@ export async function POST(
       generated,
       topics,
       isPublished: parsed.data.publishImmediately,
+      twoStageDiagnostic: parsed.data.twoStageDiagnostic,
+      antiCheatEnabled: parsed.data.antiCheatEnabled,
+      allowRetakes: false,
     });
 
     if (parsed.data.publishImmediately) {

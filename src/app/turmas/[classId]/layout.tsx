@@ -60,6 +60,7 @@ export default async function ClassWorkspaceLayout({
               <p className="mt-1 font-mono-num text-xs text-[var(--ink-muted)]">
                 {workspace.classRecord.total_lessons} aulas ·{" "}
                 {workspace.classRecord.lesson_duration_min} min ·{" "}
+                {workspace.classRecord.lessons_per_week ?? 2} aulas/sem ·{" "}
                 {workspace.topics.length} tópicos ·{" "}
                 {workspace.mastery.totalStudents} alunos
               </p>

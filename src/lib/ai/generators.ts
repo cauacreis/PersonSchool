@@ -14,12 +14,14 @@ import {
   PEDAGOGICAL_SYSTEM_PROMPT,
 } from "./prompts";
 import {
+  AssessmentQuestionAISchema,
   DetailedLessonPlanSchema,
   ExtractedTopicsSchema,
   GeneratedAssessmentSchema,
   normalizeGeneratedAssessment,
   normalizeLessonPlan,
   normalizeSemesterRoadmap,
+  normalizeSingleQuestion,
   OpenEndedGradingBatchSchema,
   RefinedAssessmentSchema,
   RefinedLessonSchema,
@@ -572,4 +574,49 @@ export async function generateQuickLessonAI(params: {
     planContent,
     exercises,
   };
+}
+
+export async function regenerateSingleQuestionAI(params: {
+  subject: string;
+  educationLevel?: string | null;
+  topicTitle?: string | null;
+  topicDescription?: string | null;
+  questionType: "multiple_choice" | "open_ended";
+  bloomLevel: string;
+  currentPrompt: string;
+  instruction?: string | null;
+  points?: number;
+}) {
+  const prompt = `Crie UMA NOVA QUESTÃO inédita para substituir a questão atual abaixo, mantendo alinhamento com a disciplina e o tópico.
+
+Disciplina: ${params.subject}
+Nível: ${params.educationLevel || "Livre / não especificado"}
+Tópico: ${params.topicTitle || "Geral da disciplina"}${
+    params.topicDescription ? ` — ${params.topicDescription}` : ""
+  }
+Tipo desejado: ${params.questionType}
+Nível cognitivo desejado (targetBloom): ${params.bloomLevel}
+Peso (points): ${params.points ?? 1}
+topicIndex: 0
+
+Questão atual que será substituída (NÃO repita o mesmo enunciado):
+"""${params.currentPrompt}"""
+
+${
+  params.instruction?.trim()
+    ? `Pedido específico do professor: "${params.instruction.trim()}"`
+    : "Crie uma abordagem nova e contextualizada sobre o mesmo assunto."
+}
+
+Regras:
+- Se questionType = "multiple_choice": forneça 4 alternativas plausíveis (options) com distractorRationale e correctOptionIndex (0..3); expectedAnswer = null e rubric = null.
+- Se questionType = "open_ended": preencha expectedAnswer e rubric completa; options = null e correctOptionIndex = null.
+- Se uma imagem/diagrama didático ajudar, preencha suggestedImageQuery; senão null.`;
+
+  const raw = await generateStructured(AssessmentQuestionAISchema, prompt);
+  return normalizeSingleQuestion({
+    ...raw,
+    questionType: params.questionType,
+    points: params.points ?? raw.points,
+  });
 }

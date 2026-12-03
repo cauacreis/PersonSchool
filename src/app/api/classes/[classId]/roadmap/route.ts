@@ -172,3 +172,27 @@ export async function PATCH(
     return jsonError("Erro ao salvar estrutura do roadmap.", 500);
   }
 }
+
+export async function DELETE(
+  _request: Request,
+  context: { params: Promise<{ classId: string }> }
+) {
+  const auth = await requireTeacherApi();
+  if (!auth.ok) return auth.response;
+
+  const { classId } = await context.params;
+  if (!z.string().uuid().safeParse(classId).success) {
+    return jsonError("Identificador de turma inválido.", 400);
+  }
+
+  const { error } = await auth.supabase
+    .from("roadmap_units")
+    .delete()
+    .eq("class_id", classId);
+
+  if (error) {
+    return jsonError("Não foi possível excluir o plano de aulas.", 500);
+  }
+
+  return NextResponse.json({ deleted: true });
+}

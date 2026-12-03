@@ -4,7 +4,6 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  Check,
   Download,
   Plus,
   Printer,
@@ -18,14 +17,18 @@ import { QrCodeBox } from "@/components/ui/qr-code-box";
 import { ResponsiveTable } from "@/components/ui/responsive-table";
 import { MathText } from "@/components/ui/math-text";
 import { FriendlyErrorAlert } from "@/components/ui/friendly-error-alert";
-import { QuestionImagePicker } from "@/components/ui/question-image-picker";
+import { QuestionEditorCard } from "@/components/assessments/question-editor-card";
+import {
+  createBlankQuestion,
+  duplicateQuestionInList,
+  moveQuestionInList,
+} from "@/lib/assessments/question-draft";
 import { fetchAiWithRetry } from "@/lib/ai/fetch-with-retry";
 import { classifyMasteryBand } from "@/lib/analytics/mastery";
-import { BLOOM_LABELS, formatDateBR, formatPct } from "@/lib/utils";
+import { formatDateBR, formatPct } from "@/lib/utils";
 import type {
   AssessmentQuestionRecord,
   AssessmentRecord,
-  BloomLevel,
   ClassRecord,
   StudentRecord,
   SubmissionAnswerRecord,
@@ -78,6 +81,7 @@ export function DiagnosticWorkspace({
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
   const [refinePrompt, setRefinePrompt] = useState("");
   const [questionCount, setQuestionCount] = useState(10);
+  const [deleteDiagOpen, setDeleteDiagOpen] = useState(false);
 
   // Submission review modal state
   const [selectedSubmissionId, setSelectedSubmissionId] = useState<
@@ -253,39 +257,15 @@ export function DiagnosticWorkspace({
 
   function addQuestion(type: "multiple_choice" | "open_ended") {
     if (!diagnostic) return;
-    const defaultTopicId = topics[0]?.id ?? null;
-    const newQ: AssessmentQuestionRecord = {
-      id: crypto.randomUUID(),
-      assessment_id: diagnostic.id,
-      topic_id: defaultTopicId,
-      order_index: questions.length,
-      question_type: type,
-      bloom_level: "understand",
-      prompt: "Nova questão",
-      options:
-        type === "multiple_choice"
-          ? [
-              { label: "Alternativa A" },
-              { label: "Alternativa B" },
-              { label: "Alternativa C" },
-              { label: "Alternativa D" },
-            ]
-          : null,
-      correct_option_index: type === "multiple_choice" ? 0 : null,
-      expected_answer: type === "open_ended" ? "Resposta esperada" : null,
-      rubric:
-        type === "open_ended"
-          ? {
-              excellent: "Resposta completa e justificada",
-              partial: "Ideia central correta com omissão parcial",
-              insufficient: "Não demonstra compreensão do conceito",
-              commonMisconceptions: [],
-            }
-          : null,
-      points: 1,
-      created_at: new Date().toISOString(),
-    };
-    setQuestions((prev) => [...prev, newQ]);
+    setQuestions((prev) => [
+      ...prev,
+      createBlankQuestion({
+        assessmentId: diagnostic.id,
+        topicId: topics[0]?.id ?? null,
+        orderIndex: prev.length,
+        questionType: type,
+      }),
+    ]);
   }
 
   function updateQuestion(
@@ -299,6 +279,43 @@ export function DiagnosticWorkspace({
 
   function removeQuestion(id: string) {
     setQuestions((prev) => prev.filter((q) => q.id !== id));
+  }
+
+  function moveQuestion(id: string, direction: -1 | 1) {
+    setQuestions((prev) => moveQuestionInList(prev, id, direction));
+  }
+
+  function duplicateQuestion(id: string) {
+    setQuestions((prev) => duplicateQuestionInList(prev, id));
+  }
+
+  async function handleDeleteDiagnostic() {
+    if (!diagnostic) return;
+    setBusyMsg("Excluindo diagnóstico...");
+    setErrorMsg(null);
+    try {
+      const res = await fetch(`/api/assessments/${diagnostic.id}`, {
+        method: "DELETE",
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setErrorMsg(body.error || "Não foi possível excluir o diagnóstico.");
+        return;
+      }
+      setDiagnostic(null);
+      setQuestions([]);
+      setSubmissions([]);
+      setAnswers([]);
+      setTitle("");
+      setInstructions("");
+      setDeleteDiagOpen(false);
+      setNoticeMsg("Diagnóstico excluído. Você já pode gerar um novo.");
+      router.refresh();
+    } catch {
+      setErrorMsg("Falha de conexão ao excluir o diagnóstico.");
+    } finally {
+      setBusyMsg(null);
+    }
   }
 
   async function handleSaveOverride(submissionId: string, answerId: string) {
@@ -515,6 +532,17 @@ export function DiagnosticWorkspace({
             >
               <span>Ver Dificuldades da Turma</span>
             </Link>
+            <button
+              type="button"
+              onClick={() => setDeleteDiagOpen(true)}
+              disabled={Boolean(busyMsg)}
+              aria-label="Excluir diagnóstico"
+              title="Excluir diagnóstico"
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-3 text-sm font-medium text-[var(--mastery-critical)] hover:bg-[var(--mastery-critical-soft)] disabled:opacity-50"
+            >
+              <Trash2 className="h-4 w-4" strokeWidth={1.5} />
+              <span>Excluir</span>
+            </button>
           </div>
         </div>
 
@@ -645,188 +673,20 @@ export function DiagnosticWorkspace({
 
             <div className="space-y-4">
               {questions.map((q, idx) => (
-                <div
+                <QuestionEditorCard
                   key={q.id}
-                  className="rounded-xl border border-[var(--hairline)] bg-[var(--bg-surface)] p-5"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono-num text-xs font-medium text-[var(--ink-primary)]">
-                        Questão {idx + 1}
-                      </span>
-                      <select
-                        aria-label="Tópico vinculado"
-                        value={q.topic_id || ""}
-                        onChange={(e) =>
-                          updateQuestion(q.id, {
-                            topic_id: e.target.value || null,
-                          })
-                        }
-                        className="rounded-md border border-[var(--hairline)] bg-[var(--bg-card)] px-2 py-1 text-xs"
-                      >
-                        <option value="">Sem tópico específico</option>
-                        {topics.map((t) => (
-                          <option key={t.id} value={t.id}>
-                            {t.title}
-                          </option>
-                        ))}
-                      </select>
-                      <select
-                        aria-label="Nível Bloom"
-                        value={q.bloom_level}
-                        onChange={(e) =>
-                          updateQuestion(q.id, {
-                            bloom_level: e.target.value as BloomLevel,
-                          })
-                        }
-                        className="rounded-md border border-[var(--hairline)] bg-[var(--bg-card)] px-2 py-1 text-xs"
-                      >
-                        {(Object.keys(BLOOM_LABELS) as BloomLevel[]).map((b) => (
-                          <option key={b} value={b}>
-                            {BLOOM_LABELS[b]}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      <label className="flex items-center gap-1 text-xs text-[var(--ink-muted)]">
-                        Peso:
-                        <input
-                          type="number"
-                          step="0.5"
-                          min="0.5"
-                          max="10"
-                          value={q.points}
-                          onChange={(e) =>
-                            updateQuestion(q.id, {
-                              points: Number(e.target.value) || 1,
-                            })
-                          }
-                          className="w-14 rounded border border-[var(--hairline)] bg-[var(--bg-card)] px-1.5 py-0.5 font-mono-num text-xs text-[var(--ink-primary)]"
-                        />
-                      </label>
-                      <button
-                        type="button"
-                        aria-label="Remover questão"
-                        onClick={() => removeQuestion(q.id)}
-                        className="inline-flex h-7 w-7 items-center justify-center rounded border border-[var(--hairline)] text-[var(--mastery-critical)] hover:bg-[var(--mastery-critical-soft)]"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" strokeWidth={1.5} />
-                      </button>
-                    </div>
-                  </div>
-
-                  <textarea
-                    rows={2}
-                    value={q.prompt}
-                    onChange={(e) =>
-                      updateQuestion(q.id, { prompt: e.target.value })
-                    }
-                    className="ps-input mt-3 text-sm"
-                  />
-
-                  <div className="mt-3">
-                    <QuestionImagePicker
-                      imageUrl={q.image_url}
-                      imageCaption={q.image_caption}
-                      onChange={(patch) =>
-                        updateQuestion(q.id, {
-                          image_url: patch.imageUrl,
-                          image_caption: patch.imageCaption,
-                        })
-                      }
-                    />
-                  </div>
-
-                  {q.question_type === "multiple_choice" &&
-                  Array.isArray(q.options) ? (
-                    <div className="mt-3 space-y-2">
-                      {q.options.map((opt, optIdx) => {
-                        const isCorrect = q.correct_option_index === optIdx;
-                        return (
-                          <div
-                            key={optIdx}
-                            className="flex flex-wrap items-center gap-2"
-                          >
-                            <button
-                              type="button"
-                              onClick={() =>
-                                updateQuestion(q.id, {
-                                  correct_option_index: optIdx,
-                                })
-                              }
-                              className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border font-mono-num text-xs font-medium ${
-                                isCorrect
-                                  ? "border-[var(--mastery-proficient)] bg-[var(--mastery-proficient)] text-white"
-                                  : "border-[var(--hairline)] bg-[var(--bg-card)] text-[var(--ink-muted)]"
-                              }`}
-                              title="Marcar como correta"
-                            >
-                              {isCorrect ? (
-                                <Check className="h-3.5 w-3.5" strokeWidth={2} />
-                              ) : (
-                                String.fromCharCode(65 + optIdx)
-                              )}
-                            </button>
-                            <input
-                              type="text"
-                              value={opt.label}
-                              onChange={(e) => {
-                                const nextOpts = [...(q.options || [])];
-                                nextOpts[optIdx] = {
-                                  ...nextOpts[optIdx],
-                                  label: e.target.value,
-                                };
-                                updateQuestion(q.id, { options: nextOpts });
-                              }}
-                              className="ps-input flex-1 py-1.5 text-sm"
-                            />
-                          </div>
-                        );
-                      })}
-                    </div>
-                  ) : (
-                    <div className="mt-3 grid gap-3 md:grid-cols-2">
-                      <div>
-                        <label className="block text-xs text-[var(--ink-muted)]">
-                          Resposta esperada (gabarito)
-                        </label>
-                        <textarea
-                          rows={2}
-                          value={q.expected_answer || ""}
-                          onChange={(e) =>
-                            updateQuestion(q.id, {
-                              expected_answer: e.target.value,
-                            })
-                          }
-                          className="ps-input mt-1 text-xs"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs text-[var(--ink-muted)]">
-                          Critério nota máxima (rubrica)
-                        </label>
-                        <textarea
-                          rows={2}
-                          value={q.rubric?.excellent || ""}
-                          onChange={(e) =>
-                            updateQuestion(q.id, {
-                              rubric: {
-                                excellent: e.target.value,
-                                partial: q.rubric?.partial || "",
-                                insufficient: q.rubric?.insufficient || "",
-                                commonMisconceptions:
-                                  q.rubric?.commonMisconceptions || [],
-                              },
-                            })
-                          }
-                          className="ps-input mt-1 text-xs"
-                        />
-                      </div>
-                    </div>
-                  )}
-                </div>
+                  question={q}
+                  index={idx}
+                  totalCount={questions.length}
+                  topics={topics}
+                  subject={classRecord.subject}
+                  educationLevel={classRecord.education_level}
+                  onUpdate={(patch) => updateQuestion(q.id, patch)}
+                  onMove={(dir) => moveQuestion(q.id, dir)}
+                  onDuplicate={() => duplicateQuestion(q.id)}
+                  onRemove={() => removeQuestion(q.id)}
+                  onError={setErrorMsg}
+                />
               ))}
             </div>
 
@@ -1144,6 +1004,39 @@ export function DiagnosticWorkspace({
             })}
           </div>
         ) : null}
+      </ModalDialog>
+
+      {/* Delete Diagnostic Modal */}
+      <ModalDialog
+        open={deleteDiagOpen}
+        onClose={() => !busyMsg && setDeleteDiagOpen(false)}
+        title="Excluir diagnóstico"
+        description={
+          submissions.length > 0
+            ? `Este diagnóstico já possui ${submissions.length} resposta(s) enviada(s). Excluir removerá todas as questões e entregas vinculadas para que você possa criar um novo.`
+            : "Tem certeza que deseja excluir este diagnóstico? Você poderá gerar outro em seguida."
+        }
+        preventBackdropDismiss={Boolean(busyMsg)}
+      >
+        <div className="flex justify-end gap-2">
+          <button
+            type="button"
+            autoFocus
+            disabled={Boolean(busyMsg)}
+            onClick={() => setDeleteDiagOpen(false)}
+            className="h-9 rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-4 text-sm font-medium text-[var(--ink-primary)]"
+          >
+            Cancelar
+          </button>
+          <button
+            type="button"
+            disabled={Boolean(busyMsg)}
+            onClick={handleDeleteDiagnostic}
+            className="h-9 rounded-lg bg-[var(--mastery-critical)] px-4 text-sm font-medium text-white hover:opacity-90 disabled:opacity-50"
+          >
+            Confirmar exclusão
+          </button>
+        </div>
       </ModalDialog>
     </div>
   );

@@ -6,6 +6,7 @@ import {
   buildRoadmapDocxBuffer,
   sanitizeDownloadFilename,
 } from "@/lib/export/docx-generator";
+import { loadTeacherInstitutionalHeader } from "@/lib/supabase/profile-header";
 
 const DOCX_MIME =
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
@@ -22,7 +23,10 @@ export async function GET(
     return jsonError("Identificador de turma inválido.", 400);
   }
 
-  const workspace = await loadClassWorkspaceData(auth.supabase, classId);
+  const [workspace, institutionalHeader] = await Promise.all([
+    loadClassWorkspaceData(auth.supabase, classId),
+    loadTeacherInstitutionalHeader(auth.supabase, auth.user.id),
+  ]);
   if (!workspace) {
     return jsonError("Turma não encontrada.", 404);
   }
@@ -32,6 +36,7 @@ export async function GET(
     units: workspace.units,
     lessons: workspace.lessons,
     mastery: workspace.mastery,
+    institutionalHeader,
   });
 
   const slug = sanitizeDownloadFilename(

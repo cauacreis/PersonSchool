@@ -2,6 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { ArrowRight, BookOpen, Plus, Zap } from "lucide-react";
 import { AccountPrivacyControls } from "@/components/dashboard/account-privacy-controls";
+import { InstitutionalHeaderCard } from "@/components/dashboard/institutional-header-card";
 import { AppHeader } from "@/components/layout/app-header";
 import { MasteryBadge } from "@/components/ui/mastery-margin";
 import { classifyMasteryBand } from "@/lib/analytics/mastery";
@@ -40,7 +41,7 @@ export default async function DashboardPage() {
   const [{ data: profile }, { data: classesData }] = await Promise.all([
     auth.supabase
       .from("profiles")
-      .select("full_name")
+      .select("*")
       .eq("id", auth.user.id)
       .maybeSingle(),
     auth.supabase
@@ -294,6 +295,16 @@ export default async function DashboardPage() {
             </div>
           )}
         </section>
+
+        <InstitutionalHeaderCard
+          initialFullName={profile?.full_name || ""}
+          initialInstitution={profile?.institution || ""}
+          initialHeaderNote={
+            (profile as { docx_header_note?: string | null } | null)
+              ?.docx_header_note || ""
+          }
+          initialEducationLevel={profile?.default_education_level || ""}
+        />
 
         <AccountPrivacyControls />
       </main>

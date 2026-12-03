@@ -1,6 +1,8 @@
 import { notFound, redirect } from "next/navigation";
+import { InstitutionalPrintHeader } from "@/components/print/institutional-print-header";
 import { PrintControls } from "@/components/print/print-controls";
 import { loadClassWorkspaceData } from "@/lib/analytics/load-class-data";
+import { loadTeacherInstitutionalHeader } from "@/lib/supabase/profile-header";
 import { getAuthenticatedTeacher } from "@/lib/supabase/server";
 import { EMPHASIS_LABELS, LESSON_TYPE_LABELS, formatPct } from "@/lib/utils";
 
@@ -15,7 +17,10 @@ export default async function PrintRoadmapPage({
   if (!auth.user || !auth.supabase) redirect("/login");
 
   const { classId } = await params;
-  const workspace = await loadClassWorkspaceData(auth.supabase, classId);
+  const [workspace, institutionalHeader] = await Promise.all([
+    loadClassWorkspaceData(auth.supabase, classId),
+    loadTeacherInstitutionalHeader(auth.supabase, auth.user.id),
+  ]);
   if (!workspace) notFound();
 
   return (
@@ -30,6 +35,7 @@ export default async function PrintRoadmapPage({
       />
 
       <article className="print-sheet mx-auto my-8 max-w-[210mm] rounded-xl border border-[var(--hairline)] bg-white p-10 text-[#111111] shadow-sm">
+        <InstitutionalPrintHeader header={institutionalHeader} />
         <header className="border-b border-[#d4d4d4] pb-4">
           <p className="text-xs text-[#555555]">
             {workspace.classRecord.subject} · {workspace.classRecord.education_level || "Planejamento do Período"}

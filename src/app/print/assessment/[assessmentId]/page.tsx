@@ -1,6 +1,8 @@
 import { notFound, redirect } from "next/navigation";
+import { InstitutionalPrintHeader } from "@/components/print/institutional-print-header";
 import { PrintControls } from "@/components/print/print-controls";
 import { MathText } from "@/components/ui/math-text";
+import { loadTeacherInstitutionalHeader } from "@/lib/supabase/profile-header";
 import { getAuthenticatedTeacher } from "@/lib/supabase/server";
 import { ASSESSMENT_TYPE_LABELS } from "@/lib/utils";
 import type {
@@ -34,18 +36,20 @@ export default async function PrintAssessmentPage({
   if (!assessmentData) notFound();
   const assessment = assessmentData as AssessmentRecord;
 
-  const [{ data: cls }, { data: questionsData }] = await Promise.all([
-    auth.supabase
-      .from("classes")
-      .select("title, subject, education_level")
-      .eq("id", assessment.class_id)
-      .single(),
-    auth.supabase
-      .from("assessment_questions")
-      .select("*")
-      .eq("assessment_id", assessment.id)
-      .order("order_index", { ascending: true }),
-  ]);
+  const [{ data: cls }, { data: questionsData }, institutionalHeader] =
+    await Promise.all([
+      auth.supabase
+        .from("classes")
+        .select("title, subject, education_level")
+        .eq("id", assessment.class_id)
+        .single(),
+      auth.supabase
+        .from("assessment_questions")
+        .select("*")
+        .eq("assessment_id", assessment.id)
+        .order("order_index", { ascending: true }),
+      loadTeacherInstitutionalHeader(auth.supabase, auth.user.id),
+    ]);
 
   const questions = (
     (questionsData || []) as AssessmentQuestionRecord[]
@@ -62,6 +66,7 @@ export default async function PrintAssessmentPage({
       />
 
       <article className="print-sheet mx-auto my-8 max-w-[210mm] rounded-xl border border-[var(--hairline)] bg-white p-10 text-[#111111] shadow-sm">
+        <InstitutionalPrintHeader header={institutionalHeader} />
         <header className="border-b border-[#d4d4d4] pb-4">
           <div className="flex items-baseline justify-between gap-4">
             <p className="text-xs font-medium text-[#555555]">

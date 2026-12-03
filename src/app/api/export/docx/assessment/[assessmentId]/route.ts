@@ -5,6 +5,7 @@ import {
   buildAssessmentDocxBuffer,
   sanitizeDownloadFilename,
 } from "@/lib/export/docx-generator";
+import { loadTeacherInstitutionalHeader } from "@/lib/supabase/profile-header";
 import type {
   AssessmentQuestionRecord,
   AssessmentRecord,
@@ -40,18 +41,20 @@ export async function GET(
   }
   const assessment = assessmentData as AssessmentRecord;
 
-  const [{ data: cls }, { data: questionsData }] = await Promise.all([
-    auth.supabase
-      .from("classes")
-      .select("title, subject")
-      .eq("id", assessment.class_id)
-      .single(),
-    auth.supabase
-      .from("assessment_questions")
-      .select("*")
-      .eq("assessment_id", assessment.id)
-      .order("order_index", { ascending: true }),
-  ]);
+  const [{ data: cls }, { data: questionsData }, institutionalHeader] =
+    await Promise.all([
+      auth.supabase
+        .from("classes")
+        .select("title, subject")
+        .eq("id", assessment.class_id)
+        .single(),
+      auth.supabase
+        .from("assessment_questions")
+        .select("*")
+        .eq("assessment_id", assessment.id)
+        .order("order_index", { ascending: true }),
+      loadTeacherInstitutionalHeader(auth.supabase, auth.user.id),
+    ]);
 
   const questions = (
     (questionsData || []) as AssessmentQuestionRecord[]
@@ -63,6 +66,7 @@ export async function GET(
     subject: cls?.subject || "Disciplina",
     questions,
     mode,
+    institutionalHeader,
   });
 
   const slug = sanitizeDownloadFilename(assessment.title, "avaliacao");

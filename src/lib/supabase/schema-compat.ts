@@ -18,6 +18,19 @@ export function isMissingColumnError(
   );
 }
 
+export function isMissingTableError(
+  error: Pick<PostgrestError, "code" | "message"> | null | undefined
+): boolean {
+  if (!error) return false;
+  const msg = (error.message || "").toLowerCase();
+  return (
+    error.code === "42P01" ||
+    error.code === "PGRST205" ||
+    msg.includes("could not find the table") ||
+    (msg.includes("relation") && msg.includes("does not exist"))
+  );
+}
+
 export function omitKeys<T extends Record<string, unknown>>(
   obj: T,
   keys: readonly string[]

@@ -28,7 +28,7 @@ export function MathText({ text, className }: MathTextProps) {
   const segments = parseMathSegments(text);
 
   return (
-    <span className={className}>
+    <span className={className ? `break-words ${className}` : "break-words"}>
       {segments.map((seg, idx) => {
         if (seg.type === "text") {
           return <span key={idx}>{seg.content}</span>;
@@ -53,13 +53,13 @@ export function MathText({ text, className }: MathTextProps) {
         return displayMode ? (
           <span
             key={idx}
-            className="my-2 block overflow-x-auto"
+            className="ps-math-block my-2 block max-w-full overflow-x-auto py-1"
             dangerouslySetInnerHTML={{ __html: html }}
           />
         ) : (
           <span
             key={idx}
-            className="inline-block align-middle"
+            className="ps-math-inline inline-block max-w-full overflow-x-auto py-0.5 align-middle"
             dangerouslySetInnerHTML={{ __html: html }}
           />
         );

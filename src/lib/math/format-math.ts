@@ -225,15 +225,20 @@ function mapScriptChars(raw: string, table: Record<string, string>): string {
     .join("");
 }
 
-/**
- * Converte uma expressão matemática LaTeX em Unicode legível (usado em exportação
- * .docx e como fallback seguro caso alguma fórmula inválida falhe no KaTeX).
- */
-export function formatMathReadableFallback(expr: string): string {
+export interface ReadableMathRun {
+  text: string;
+  script?: "sup" | "sub";
+}
+
+function normalizeMathBodyForReadable(expr: string): string {
   if (!expr) return "";
   let out = repairCorruptedLatex(expr)
     .replace(/\\operatorname\{([^{}]+)\}/g, "$1")
-    .replace(/\\(?:text|mathrm|textbf|textit)\{([^{}]+)\}/g, "$1")
+    .replace(/\\(?:text|mathrm|textbf|textit|mathbf)\{([^{}]+)\}/g, "$1")
+    .replace(/\\mathbb\{R\}/g, "ℝ")
+    .replace(/\\mathbb\{N\}/g, "ℕ")
+    .replace(/\\mathbb\{Z\}/g, "ℤ")
+    .replace(/\\mathbb\{Q\}/g, "ℚ")
     .replace(/(\d)\{,\}(\d)/g, "$1,$2")
     .replace(/\\left\s*/g, "")
     .replace(/\\right\s*/g, "")
@@ -242,7 +247,10 @@ export function formatMathReadableFallback(expr: string): string {
       /\\(?:d|t)?frac\{((?:[^{}]|\{[^{}]*\})+)\}\{((?:[^{}]|\{[^{}]*\})+)\}/g,
       "($1)/($2)"
     )
-    .replace(/\\sqrt\[([^\]]+)\]\{((?:[^{}]|\{[^{}]*\})+)\}/g, "ⁿ√($2)".replace("ⁿ", "$1"))
+    .replace(
+      /\\sqrt\[([^\]]+)\]\{((?:[^{}]|\{[^{}]*\})+)\}/g,
+      "^{$1}√($2)"
+    )
     .replace(/\\sqrt\{((?:[^{}]|\{[^{}]*\})+)\}/g, "√($1)")
     .replace(/\\times/g, "×")
     .replace(/\\cdot/g, "·")
@@ -254,6 +262,8 @@ export function formatMathReadableFallback(expr: string): string {
     .replace(/\\neq?/g, "≠")
     .replace(/\\approx/g, "≈")
     .replace(/\\equiv/g, "≡")
+    .replace(/\\cong/g, "≅")
+    .replace(/\\sim/g, "∼")
     .replace(/\\propto/g, "∝")
     .replace(/\\infty/g, "∞")
     .replace(/\\rightarrow|\\to\b/g, "→")
@@ -263,6 +273,7 @@ export function formatMathReadableFallback(expr: string): string {
     .replace(/\\Leftrightarrow/g, "⇔")
     .replace(/\\notin/g, "∉")
     .replace(/\\in\b/g, "∈")
+    .replace(/\\subseteq/g, "⊆")
     .replace(/\\subset/g, "⊂")
     .replace(/\\cup/g, "∪")
     .replace(/\\cap/g, "∩")
@@ -270,6 +281,7 @@ export function formatMathReadableFallback(expr: string): string {
     .replace(/\\forall/g, "∀")
     .replace(/\\exists/g, "∃")
     .replace(/\\therefore/g, "∴")
+    .replace(/\\because/g, "∵")
     .replace(/\\perp/g, "⊥")
     .replace(/\\parallel/g, "∥")
     .replace(/\\angle/g, "∠")
@@ -277,12 +289,16 @@ export function formatMathReadableFallback(expr: string): string {
     .replace(/\\sum/g, "∑")
     .replace(/\\prod/g, "∏")
     .replace(/\\int/g, "∫")
+    .replace(/\\partial/g, "∂")
+    .replace(/\\nabla/g, "∇")
     .replace(/\\pi/g, "π")
     .replace(/\\Delta/g, "Δ")
     .replace(/\\Omega/g, "Ω")
     .replace(/\\Sigma/g, "Σ")
     .replace(/\\Phi/g, "Φ")
     .replace(/\\Theta/g, "Θ")
+    .replace(/\\Gamma/g, "Γ")
+    .replace(/\\Lambda/g, "Λ")
     .replace(/\\alpha/g, "α")
     .replace(/\\beta/g, "β")
     .replace(/\\gamma/g, "γ")
@@ -303,7 +319,17 @@ export function formatMathReadableFallback(expr: string): string {
     "($1)/($2)"
   );
 
-  return out
+  return out.replace(/\s+/g, " ").trim();
+}
+
+/**
+ * Converte uma expressão matemática LaTeX em Unicode legível (fallback seguro
+ * caso alguma fórmula inválida falhe no KaTeX ou para saída em string pura).
+ */
+export function formatMathReadableFallback(expr: string): string {
+  const normalized = normalizeMathBodyForReadable(expr);
+  if (!normalized) return "";
+  return normalized
     .replace(/\^\{([0-9+-]+)\}/g, (_m, exp: string) =>
       mapScriptChars(exp, SUPERSCRIPT_MAP)
     )
@@ -315,9 +341,50 @@ export function formatMathReadableFallback(expr: string): string {
     )
     .replace(/_([0-9+-]+)/g, (_m, sub: string) =>
       mapScriptChars(sub, SUBSCRIPT_MAP)
-    )
-    .replace(/\s+/g, " ")
-    .trim();
+    );
+}
+
+/**
+ * Tokeniza texto misto + LaTeX em runs com `script: "sup" | "sub"` nativos
+ * para que arquivos .docx funcionem em qualquer SO/celular sem depender de glifos
+ * Unicode raros (como subscritos ₅..₉).
+ */
+export function tokenizeMathReadableRuns(
+  raw: string | null | undefined
+): ReadableMathRun[] {
+  if (!raw) return [];
+  const segments = parseMathSegments(raw);
+  const runs: ReadableMathRun[] = [];
+
+  for (const seg of segments) {
+    if (seg.type === "text") {
+      if (seg.content) runs.push({ text: seg.content });
+      continue;
+    }
+
+    const body = normalizeMathBodyForReadable(seg.content);
+    const scriptRegex = /\^\{([^{}]+)\}|\^([0-9+-]+)|_\{([^{}]+)\}|_([0-9a-zA-Z+-]+)/g;
+    let cursor = 0;
+
+    for (const m of body.matchAll(scriptRegex)) {
+      const idx = m.index ?? 0;
+      if (idx > cursor) {
+        runs.push({ text: body.slice(cursor, idx) });
+      }
+      if (m[1] !== undefined || m[2] !== undefined) {
+        runs.push({ text: m[1] ?? m[2], script: "sup" });
+      } else {
+        runs.push({ text: m[3] ?? m[4], script: "sub" });
+      }
+      cursor = idx + m[0].length;
+    }
+
+    if (cursor < body.length) {
+      runs.push({ text: body.slice(cursor) });
+    }
+  }
+
+  return runs;
 }
 
 function preprocessPlainMath(text: string): string {
@@ -355,9 +422,9 @@ function preprocessPlainMath(text: string): string {
     }
   );
 
-  // 3) Converte subscritos simples de variáveis/fórmulas (`x_1`, `v_0`, `a_n`, `H_2`, `y_{max}`)
+  // 3) Converte subscritos simples de variáveis/fórmulas (`x_1`, `v_0`, `a_n`, `H_2O`, `H_2SO_4`, `y_{max}`)
   working = working.replace(
-    /(?<![\\a-zA-Z0-9_])([A-Za-z]{1,2})_(\d{1,3}|[a-z]|\{[^{}\n]+\})(?![a-zA-Z0-9_])/g,
+    /(?<![\\a-zA-Z0-9_])([A-Za-z]{1,2})_(\d{1,3}|[a-z](?![a-zA-Z0-9_])|\{[^{}\n]+\})(?![a-z0-9_])/g,
     (_m, base: string, sub: string) => {
       const cleanSub =
         sub.startsWith("{") && sub.endsWith("}") ? sub.slice(1, -1) : sub;

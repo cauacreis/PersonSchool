@@ -240,6 +240,11 @@ describe("docx generator", () => {
       subject: "Matemática",
       questions,
       mode: "student",
+      institutionalHeader: {
+        institution: "Escola Estadual Modelo",
+        teacherName: "Prof. Ana",
+        headerNote: "Turno Matutino",
+      },
     });
     expectValidDocxZip(studentBuf);
 

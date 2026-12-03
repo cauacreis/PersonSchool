@@ -5,6 +5,7 @@ import {
   buildLessonDocxBuffer,
   sanitizeDownloadFilename,
 } from "@/lib/export/docx-generator";
+import { loadTeacherInstitutionalHeader } from "@/lib/supabase/profile-header";
 import type {
   AssessmentQuestionRecord,
   AssessmentRecord,
@@ -41,7 +42,7 @@ export async function GET(
   }
   const lesson = lessonData as LessonRecord;
 
-  const [{ data: cls }, { data: unit }, { data: linkedAssessmentsData }] =
+  const [{ data: cls }, { data: unit }, { data: linkedAssessmentsData }, institutionalHeader] =
     await Promise.all([
       auth.supabase
         .from("classes")
@@ -58,6 +59,7 @@ export async function GET(
         .select("*")
         .eq("lesson_id", lesson.id)
         .order("created_at", { ascending: true }),
+      loadTeacherInstitutionalHeader(auth.supabase, auth.user.id),
     ]);
 
   const linkedAssessments = (linkedAssessmentsData || []) as AssessmentRecord[];
@@ -80,6 +82,7 @@ export async function GET(
     subject: cls?.subject || "Disciplina",
     classTitle: cls?.title || undefined,
     unitTitle: unit?.title || undefined,
+    institutionalHeader,
     lesson,
     linkedQuestions,
     mode,

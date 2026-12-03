@@ -7,6 +7,7 @@ import {
 } from "@/lib/export/docx-generator";
 import { DetailedLessonPlanSchema, GeneratedAssessmentSchema } from "@/lib/ai/schemas";
 import { isRateLimited } from "@/lib/security/rate-limit";
+import { loadTeacherInstitutionalHeader } from "@/lib/supabase/profile-header";
 import type { AssessmentQuestionRecord } from "@/types/domain";
 
 const DOCX_MIME =
@@ -58,10 +59,16 @@ export async function POST(request: Request) {
       created_at: now,
     }));
 
+    const institutionalHeader = await loadTeacherInstitutionalHeader(
+      auth.supabase,
+      auth.user.id
+    );
+
     const buffer = await buildLessonDocxBuffer({
       subject: d.subject,
       classTitle: d.educationLevel || "Aula Avulsa Rápida",
       unitTitle: "Plano Avulso",
+      institutionalHeader,
       lesson: {
         lesson_number: 1,
         title: d.title,

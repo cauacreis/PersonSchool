@@ -31,9 +31,38 @@ export interface ProfileRecord {
   full_name: string | null;
   institution: string | null;
   default_education_level: string | null;
+  docx_header_note?: string | null;
   accepted_terms_at: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface QuickLessonRecord {
+  id: string;
+  teacher_id: string;
+  subject: string;
+  education_level: string | null;
+  topic: string;
+  duration_min: number;
+  common_mistakes: string | null;
+  plan_content: LessonPlanContent;
+  exercises: {
+    title: string;
+    instructions: string;
+    questions: {
+      topicIndex: number;
+      questionType: QuestionType;
+      bloomLevel: BloomLevel;
+      prompt: string;
+      options: MultipleChoiceOption[] | null;
+      correctOptionIndex: number | null;
+      expectedAnswer: string | null;
+      rubric: QuestionRubric | null;
+      suggestedImageQuery: string | null;
+      points: number;
+    }[];
+  } | null;
+  created_at: string;
 }
 
 export interface ClassRecord {

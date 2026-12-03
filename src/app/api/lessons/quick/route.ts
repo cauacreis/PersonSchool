@@ -4,6 +4,7 @@ import { formatFriendlyAiError, generateQuickLessonAI } from "@/lib/ai/generator
 import { jsonError, requireTeacherApi } from "@/lib/api/http";
 import { isRateLimited } from "@/lib/security/rate-limit";
 import { sanitizePlainText } from "@/lib/security/sanitize";
+import { isMissingTableError } from "@/lib/supabase/schema-compat";
 
 export const maxDuration = 60;
 
@@ -16,6 +17,26 @@ const QuickLessonSchema = z.object({
   includeExercises: z.boolean().default(true),
   questionCount: z.number().int().min(3).max(10).default(4),
 });
+
+export async function GET() {
+  const auth = await requireTeacherApi();
+  if (!auth.ok) return auth.response;
+
+  const { data, error } = await auth.supabase
+    .from("quick_lessons")
+    .select("*")
+    .order("created_at", { ascending: false })
+    .limit(30);
+
+  if (error) {
+    if (isMissingTableError(error)) {
+      return NextResponse.json({ lessons: [], migrationPending: true });
+    }
+    return jsonError("Não foi possível carregar suas aulas salvas.", 500);
+  }
+
+  return NextResponse.json({ lessons: data || [], migrationPending: false });
+}
 
 export async function POST(request: Request) {
   const auth = await requireTeacherApi();
@@ -58,12 +79,41 @@ export async function POST(request: Request) {
       questionCount: input.questionCount,
     });
 
+    // Save automatically to history if 0003 migration is applied
+    let savedRecord = null;
+    const { data: inserted, error: insertError } = await auth.supabase
+      .from("quick_lessons")
+      .insert({
+        teacher_id: auth.user.id,
+        subject: cleanSubject,
+        education_level: cleanLevel,
+        topic: cleanTopic,
+        duration_min: input.durationMin,
+        common_mistakes: cleanMistakes,
+        plan_content: result.planContent,
+        exercises: result.exercises,
+      })
+      .select("*")
+      .single();
+
+    if (!insertError && inserted) {
+      savedRecord = inserted;
+    } else if (insertError && !isMissingTableError(insertError)) {
+      console.warn(
+        "[PersonSchool] Não foi possível salvar histórico da aula avulsa:",
+        insertError.message
+      );
+    }
+
     return NextResponse.json({
+      id: savedRecord?.id ?? null,
+      createdAt: savedRecord?.created_at ?? new Date().toISOString(),
       subject: cleanSubject,
       educationLevel: cleanLevel,
       topic: cleanTopic,
       durationMin: input.durationMin,
       commonMistakes: cleanMistakes,
+      savedRecord,
       ...result,
     });
   } catch (error) {

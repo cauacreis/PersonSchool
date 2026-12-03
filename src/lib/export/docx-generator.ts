@@ -1,4 +1,5 @@
 import {
+  AlignmentType,
   BorderStyle,
   Document,
   HeadingLevel,
@@ -12,6 +13,7 @@ import {
   TextRun,
   WidthType,
 } from "docx";
+import type { InstitutionalHeaderData } from "@/lib/supabase/profile-header";
 import {
   ASSESSMENT_TYPE_LABELS,
   EMPHASIS_LABELS,
@@ -328,10 +330,86 @@ function createA4Document(children: (Paragraph | Table)[]): Promise<Buffer> {
   return Packer.toBuffer(doc);
 }
 
+function appendInstitutionalHeader(
+  children: (Paragraph | Table)[],
+  header?: InstitutionalHeaderData | null
+) {
+  if (!header) return;
+  const institution = header.institution?.trim();
+  const note = header.headerNote?.trim();
+  const teacher = header.teacherName?.trim();
+  if (!institution && !note && !teacher) return;
+
+  const cellParagraphs: Paragraph[] = [];
+  if (institution) {
+    cellParagraphs.push(
+      new Paragraph({
+        alignment: AlignmentType.CENTER,
+        spacing: { after: 40 },
+        children: [
+          new TextRun({
+            text: formatMathForDocx(institution).toUpperCase(),
+            bold: true,
+            size: 22,
+            color: INK_PRIMARY_HEX,
+          }),
+        ],
+      })
+    );
+  }
+  const subLine = [note, teacher ? `Prof.: ${teacher}` : null]
+    .filter(Boolean)
+    .join(" · ");
+  if (subLine) {
+    cellParagraphs.push(
+      new Paragraph({
+        alignment: AlignmentType.CENTER,
+        spacing: { after: 0 },
+        children: [
+          new TextRun({
+            text: formatMathForDocx(subLine),
+            size: 18,
+            color: INK_MUTED_HEX,
+          }),
+        ],
+      })
+    );
+  }
+
+  children.push(
+    new Table({
+      width: { size: 100, type: WidthType.PERCENTAGE },
+      rows: [
+        new TableRow({
+          children: [
+            new TableCell({
+              shading: {
+                type: ShadingType.CLEAR,
+                color: "auto",
+                fill: SURFACE_GRAY_HEX,
+              },
+              borders: {
+                top: { style: BorderStyle.SINGLE, size: 6, color: BORDER_HEX },
+                bottom: { style: BorderStyle.SINGLE, size: 6, color: BORDER_HEX },
+                left: { style: BorderStyle.SINGLE, size: 6, color: BORDER_HEX },
+                right: { style: BorderStyle.SINGLE, size: 6, color: BORDER_HEX },
+              },
+              margins: { top: 100, bottom: 100, left: 140, right: 140 },
+              children: cellParagraphs,
+            }),
+          ],
+        }),
+      ],
+    }),
+    new Paragraph({ spacing: { after: 120 }, children: [] })
+  );
+}
+
 export interface LessonDocxInput {
   subject: string;
   classTitle?: string;
   unitTitle?: string;
+  institutionalHeader?: InstitutionalHeaderData | null;
   lesson: Pick<
     LessonRecord,
     | "lesson_number"
@@ -354,7 +432,9 @@ export async function buildLessonDocxBuffer(
   const { lesson } = input;
   const plan: LessonPlanContent | null = lesson.plan_content;
 
-  const children: (Paragraph | Table)[] = [
+  const children: (Paragraph | Table)[] = [];
+  appendInstitutionalHeader(children, input.institutionalHeader);
+  children.push(
     makeSubtitle(
       [input.subject, input.classTitle, input.unitTitle]
         .filter(Boolean)
@@ -367,8 +447,8 @@ export async function buildLessonDocxBuffer(
       } · ${lesson.duration_min} minutos · ${
         mode === "teacher" ? "Versão do Professor" : "Material do Aluno"
       }`
-    ),
-  ];
+    )
+  );
 
   if (mode === "teacher" && lesson.diagnostic_rationale) {
     children.push(
@@ -604,12 +684,15 @@ export async function buildRoadmapDocxBuffer(params: {
   units: RoadmapUnitRecord[];
   lessons: LessonRecord[];
   mastery: MasteryReport;
+  institutionalHeader?: InstitutionalHeaderData | null;
 }): Promise<Buffer> {
   const { classRecord, units, lessons, mastery } = params;
   const lessonsPerWeek = classRecord.lessons_per_week ?? 2;
   const consecutive = classRecord.consecutive_lessons ?? 1;
 
-  const children: (Paragraph | Table)[] = [
+  const children: (Paragraph | Table)[] = [];
+  appendInstitutionalHeader(children, params.institutionalHeader);
+  children.push(
     makeSubtitle(
       `${classRecord.subject} · ${
         classRecord.education_level || "Planejamento do Período"
@@ -620,8 +703,8 @@ export async function buildRoadmapDocxBuffer(params: {
       `${lessons.length} aulas · ${classRecord.lesson_duration_min} min/aula · ${lessonsPerWeek} aulas/semana${
         consecutive > 1 ? ` (${consecutive} seguidas)` : ""
       } · Média atual: ${formatPct(mastery.classAveragePct)}`
-    ),
-  ];
+    )
+  );
 
   units.forEach((unit, uIdx) => {
     const unitLessons = lessons.filter((l) => l.unit_id === unit.id);
@@ -871,10 +954,13 @@ export async function buildAssessmentDocxBuffer(params: {
   subject: string;
   questions: AssessmentQuestionRecord[];
   mode: "student" | "teacher";
+  institutionalHeader?: InstitutionalHeaderData | null;
 }): Promise<Buffer> {
   const { assessment, classTitle, subject, questions, mode } = params;
 
-  const children: (Paragraph | Table)[] = [
+  const children: (Paragraph | Table)[] = [];
+  appendInstitutionalHeader(children, params.institutionalHeader);
+  children.push(
     makeSubtitle(
       `${subject} · ${classTitle} · ${
         ASSESSMENT_TYPE_LABELS[assessment.assessment_type]
@@ -885,8 +971,8 @@ export async function buildAssessmentDocxBuffer(params: {
       mode === "teacher"
         ? `Versão do Professor (com Gabarito e Critérios) · Código: ${assessment.share_code}`
         : `Versão do Aluno · Código online: ${assessment.share_code}`
-    ),
-  ];
+    )
+  );
 
   if (mode === "student") {
     children.push(

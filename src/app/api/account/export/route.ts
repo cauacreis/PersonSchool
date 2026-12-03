@@ -39,6 +39,11 @@ export async function GET() {
     students = sRes.data || [];
   }
 
+  const { data: quickLessons } = await auth.supabase
+    .from("quick_lessons")
+    .select("*")
+    .order("created_at", { ascending: false });
+
   const payload = {
     exportedAt: new Date().toISOString(),
     user: { id: auth.user.id, email: auth.user.email },
@@ -49,6 +54,7 @@ export async function GET() {
     lessons,
     assessments,
     students,
+    quickLessons: quickLessons || [],
   };
 
   return new NextResponse(JSON.stringify(payload, null, 2), {

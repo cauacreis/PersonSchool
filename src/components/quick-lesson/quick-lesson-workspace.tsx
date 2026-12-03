@@ -4,20 +4,24 @@ import { useState } from "react";
 import Link from "next/link";
 import {
   ArrowRight,
+  Clock,
   Copy,
   Download,
   FileDown,
   Printer,
+  Trash2,
   Zap,
 } from "lucide-react";
+import { InstitutionalPrintHeader } from "@/components/print/institutional-print-header";
 import { FriendlyErrorAlert } from "@/components/ui/friendly-error-alert";
 import { SelectablePill } from "@/components/ui/mastery-margin";
 import { MathText } from "@/components/ui/math-text";
 import { CardSkeleton } from "@/components/ui/skeleton";
 import { fetchAiWithRetry } from "@/lib/ai/fetch-with-retry";
 import type { GeneratedAssessmentSchema } from "@/lib/ai/schemas";
-import { downloadTextFile } from "@/lib/utils";
-import type { LessonPlanContent } from "@/types/domain";
+import type { InstitutionalHeaderData } from "@/lib/supabase/profile-header";
+import { downloadTextFile, formatDateBR } from "@/lib/utils";
+import type { LessonPlanContent, QuickLessonRecord } from "@/types/domain";
 import type { z } from "zod";
 
 type GeneratedExercises = z.infer<typeof GeneratedAssessmentSchema>;
@@ -129,9 +133,15 @@ function quickLessonToMarkdown(res: QuickLessonResult): string {
 
 export function QuickLessonWorkspace({
   defaultEducationLevel,
+  initialHistory = [],
+  institutionalHeader = null,
 }: {
   defaultEducationLevel?: string | null;
+  initialHistory?: QuickLessonRecord[];
+  institutionalHeader?: InstitutionalHeaderData | null;
 }) {
+  const [history, setHistory] = useState<QuickLessonRecord[]>(initialHistory);
+  const [activeHistoryId, setActiveHistoryId] = useState<string | null>(null);
   const [subject, setSubject] = useState("");
   const [educationLevel, setEducationLevel] = useState(
     defaultEducationLevel || "Ensino Médio"
@@ -173,7 +183,9 @@ export function QuickLessonWorkspace({
       "Montando sua aula em 5 blocos com prática, quadro, slides e exercícios..."
     );
     try {
-      const { ok, data } = await fetchAiWithRetry<QuickLessonResult>({
+      const { ok, data } = await fetchAiWithRetry<
+        QuickLessonResult & { savedRecord?: QuickLessonRecord | null }
+      >({
         url: "/api/lessons/quick",
         body: {
           subject: subject.trim(),
@@ -195,6 +207,16 @@ export function QuickLessonWorkspace({
         return;
       }
 
+      if (data.savedRecord) {
+        setHistory((prev) => [
+          data.savedRecord!,
+          ...prev.filter((item) => item.id !== data.savedRecord!.id),
+        ]);
+        setActiveHistoryId(data.savedRecord.id);
+      } else {
+        setActiveHistoryId(null);
+      }
+
       setResult({
         subject: data.subject,
         educationLevel: data.educationLevel,
@@ -206,6 +228,34 @@ export function QuickLessonWorkspace({
       });
     } finally {
       setBusyMsg(null);
+    }
+  }
+
+  function handleOpenHistoryItem(item: QuickLessonRecord) {
+    setActiveHistoryId(item.id);
+    setSubject(item.subject);
+    setEducationLevel(item.education_level || "Ensino Médio");
+    setTopic(item.topic);
+    setDurationMin(item.duration_min);
+    setCommonMistakes(item.common_mistakes || "");
+    setResult({
+      subject: item.subject,
+      educationLevel: item.education_level,
+      topic: item.topic,
+      durationMin: item.duration_min,
+      commonMistakes: item.common_mistakes,
+      planContent: item.plan_content,
+      exercises: item.exercises as GeneratedExercises | null,
+    });
+  }
+
+  async function handleDeleteHistoryItem(id: string) {
+    const res = await fetch(`/api/lessons/quick/${id}`, { method: "DELETE" });
+    if (res.ok) {
+      setHistory((prev) => prev.filter((item) => item.id !== id));
+      if (activeHistoryId === id) {
+        setActiveHistoryId(null);
+      }
     }
   }
 
@@ -436,6 +486,62 @@ export function QuickLessonWorkspace({
             </button>
           </div>
         </form>
+
+        {history.length > 0 ? (
+          <section className="rounded-2xl border border-[var(--hairline)] bg-[var(--bg-card)] p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Clock className="h-4 w-4 text-[var(--accent)]" strokeWidth={1.5} />
+                <h2 className="text-sm font-medium text-[var(--ink-primary)]">
+                  Aulas avulsas salvas ({history.length})
+                </h2>
+              </div>
+              <span className="text-xs text-[var(--ink-muted)]">
+                Reabra qualquer aula em 1 clique sem gerar novamente
+              </span>
+            </div>
+
+            <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+              {history.map((item) => {
+                const isActive = activeHistoryId === item.id;
+                return (
+                  <div
+                    key={item.id}
+                    className={`flex items-start justify-between gap-2 rounded-xl border p-3 transition-colors ${
+                      isActive
+                        ? "border-[var(--accent)] bg-[var(--accent-soft)]"
+                        : "border-[var(--hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-raised)]"
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleOpenHistoryItem(item)}
+                      className="flex-1 text-left min-w-0"
+                    >
+                      <p className="truncate text-xs font-medium text-[var(--accent)]">
+                        {item.subject} · {item.duration_min} min
+                      </p>
+                      <p className="mt-0.5 truncate text-sm font-medium text-[var(--ink-primary)]">
+                        {item.topic}
+                      </p>
+                      <p className="mt-0.5 font-mono-num text-[11px] text-[var(--ink-muted)]">
+                        {formatDateBR(item.created_at)}
+                      </p>
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Excluir aula salva"
+                      onClick={() => void handleDeleteHistoryItem(item.id)}
+                      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded text-[var(--ink-muted)] hover:text-[var(--mastery-critical)]"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" strokeWidth={1.5} />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        ) : null}
       </div>
 
       {busyMsg && !result ? (
@@ -534,6 +640,7 @@ export function QuickLessonWorkspace({
 
           {/* Printable A4 Sheet */}
           <article className="print-sheet mx-auto rounded-2xl border border-[var(--hairline)] bg-white p-8 text-[#111111] shadow-sm space-y-6">
+            <InstitutionalPrintHeader header={institutionalHeader} />
             <header className="border-b border-[#d4d4d4] pb-4">
               <p className="text-xs text-[#555555]">
                 {result.subject}

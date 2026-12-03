@@ -1,6 +1,8 @@
 import { notFound, redirect } from "next/navigation";
+import { InstitutionalPrintHeader } from "@/components/print/institutional-print-header";
 import { PrintControls } from "@/components/print/print-controls";
 import { MathText } from "@/components/ui/math-text";
+import { loadTeacherInstitutionalHeader } from "@/lib/supabase/profile-header";
 import { getAuthenticatedTeacher } from "@/lib/supabase/server";
 import { EMPHASIS_LABELS, LESSON_TYPE_LABELS } from "@/lib/utils";
 import type {
@@ -35,7 +37,7 @@ export default async function PrintLessonPage({
   if (!lessonData) notFound();
   const lesson = lessonData as LessonRecord;
 
-  const [{ data: cls }, { data: unit }, { data: linkedAssessmentsData }] =
+  const [{ data: cls }, { data: unit }, { data: linkedAssessmentsData }, institutionalHeader] =
     await Promise.all([
       auth.supabase
         .from("classes")
@@ -52,6 +54,7 @@ export default async function PrintLessonPage({
         .select("*")
         .eq("lesson_id", lesson.id)
         .order("created_at", { ascending: true }),
+      loadTeacherInstitutionalHeader(auth.supabase, auth.user.id),
     ]);
 
   const linkedAssessments = (linkedAssessmentsData || []) as AssessmentRecord[];
@@ -84,6 +87,7 @@ export default async function PrintLessonPage({
       />
 
       <article className="print-sheet mx-auto my-8 max-w-[210mm] rounded-xl border border-[var(--hairline)] bg-white p-10 text-[#111111] shadow-sm">
+        <InstitutionalPrintHeader header={institutionalHeader} />
         <header className="border-b border-[#d4d4d4] pb-4">
           <p className="text-xs text-[#555555]">
             {cls?.subject} · {cls?.title} · {unit?.title}

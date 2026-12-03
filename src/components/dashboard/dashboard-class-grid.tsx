@@ -9,6 +9,7 @@ import {
   ArrowRight,
   BookOpen,
   Copy,
+  Pencil,
   Plus,
   Trash2,
 } from "lucide-react";
@@ -38,7 +39,72 @@ export function DashboardClassGrid({
   const [deleteTarget, setDeleteTarget] = useState<DashboardClassItem | null>(
     null
   );
+  const [editTarget, setEditTarget] = useState<DashboardClassItem | null>(null);
+  const [editTitle, setEditTitle] = useState("");
+  const [editSubject, setEditSubject] = useState("");
+  const [editLevel, setEditLevel] = useState("");
+  const [editTotalLessons, setEditTotalLessons] = useState(12);
+  const [editDurationMin, setEditDurationMin] = useState(50);
+  const [editLessonsPerWeek, setEditLessonsPerWeek] = useState(2);
+  const [editConsecutiveLessons, setEditConsecutiveLessons] = useState(1);
+  const [editError, setEditError] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  function openEditModal(item: DashboardClassItem) {
+    setEditTarget(item);
+    setEditTitle(item.cls.title);
+    setEditSubject(item.cls.subject);
+    setEditLevel(item.cls.education_level || "");
+    setEditTotalLessons(item.cls.total_lessons);
+    setEditDurationMin(item.cls.lesson_duration_min);
+    setEditLessonsPerWeek(item.cls.lessons_per_week ?? 2);
+    setEditConsecutiveLessons(item.cls.consecutive_lessons ?? 1);
+    setEditError(null);
+  }
+
+  async function handleSaveEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editTarget) return;
+    if (editTitle.trim().length < 2 || editSubject.trim().length < 2) {
+      setEditError("Informe nome da turma e disciplina com pelo menos 2 caracteres.");
+      return;
+    }
+
+    setBusyId(editTarget.cls.id);
+    setEditError(null);
+    setErrorMsg(null);
+    try {
+      const res = await fetch(`/api/classes/${editTarget.cls.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: editTitle.trim(),
+          subject: editSubject.trim(),
+          educationLevel: editLevel.trim() || null,
+          totalLessons: Math.max(1, Math.min(120, Number(editTotalLessons) || 12)),
+          lessonDurationMin: Math.max(15, Math.min(240, Number(editDurationMin) || 50)),
+          lessonsPerWeek: Math.max(1, Math.min(20, Number(editLessonsPerWeek) || 2)),
+          consecutiveLessons: Math.max(1, Math.min(6, Number(editConsecutiveLessons) || 1)),
+        }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok || !body.classRecord) {
+        setEditError(body.error || "Não foi possível salvar as alterações da turma.");
+        return;
+      }
+      setItems((prev) =>
+        prev.map((i) =>
+          i.cls.id === editTarget.cls.id ? { ...i, cls: body.classRecord } : i
+        )
+      );
+      setEditTarget(null);
+      router.refresh();
+    } catch {
+      setEditError("Erro de rede ao salvar as alterações.");
+    } finally {
+      setBusyId(null);
+    }
+  }
 
   const visibleItems = items.filter((item) => {
     if (filter === "active") return item.cls.status !== "archived";
@@ -253,6 +319,16 @@ export function DashboardClassGrid({
                       <button
                         type="button"
                         disabled={isBusy}
+                        onClick={() => openEditModal(item)}
+                        title="Editar turma"
+                        aria-label="Editar turma"
+                        className="inline-flex h-7 w-7 items-center justify-center rounded border border-[var(--hairline)] bg-[var(--bg-surface)] text-[var(--ink-muted)] hover:text-[var(--ink-primary)] disabled:opacity-50"
+                      >
+                        <Pencil className="h-3.5 w-3.5" strokeWidth={1.5} />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
                         onClick={() => void handleDuplicate(item.cls.id)}
                         title="Duplicar turma e plano"
                         aria-label="Duplicar turma"
@@ -299,6 +375,165 @@ export function DashboardClassGrid({
           })}
         </div>
       )}
+
+      <ModalDialog
+        open={Boolean(editTarget)}
+        onClose={() => !busyId && setEditTarget(null)}
+        title="Editar turma"
+        description={
+          editTarget
+            ? `Ajuste rápido de "${editTarget.cls.title}" ou acesse uma seção da turma.`
+            : undefined
+        }
+        size="lg"
+        preventBackdropDismiss={Boolean(busyId)}
+      >
+        {editTarget ? (
+          <form onSubmit={handleSaveEdit} className="space-y-4">
+            {editError ? (
+              <p className="rounded-xl border border-[#E9BEBA] bg-[var(--mastery-critical-soft)] px-3 py-2 text-xs text-[var(--mastery-critical)]">
+                {editError}
+              </p>
+            ) : null}
+
+            <div className="flex flex-wrap gap-2 border-b border-[var(--hairline)] pb-3">
+              <Link
+                href={`/turmas/${editTarget.cls.id}`}
+                className="rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-raised)]"
+              >
+                Diagnóstico
+              </Link>
+              <Link
+                href={`/turmas/${editTarget.cls.id}/roadmap`}
+                className="rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-raised)]"
+              >
+                Plano de aulas
+              </Link>
+              <Link
+                href={`/turmas/${editTarget.cls.id}/avaliacoes`}
+                className="rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-raised)]"
+              >
+                Avaliações
+              </Link>
+              <Link
+                href={`/turmas/${editTarget.cls.id}/configuracoes`}
+                className="rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-medium text-[var(--accent)] hover:bg-[var(--accent-soft)]"
+              >
+                Configurações e ementa →
+              </Link>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-medium text-[var(--ink-muted)]">
+                  Nome da turma
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editTitle}
+                  onChange={(e) => setEditTitle(e.target.value)}
+                  className="ps-input mt-1 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[var(--ink-muted)]">
+                  Disciplina
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editSubject}
+                  onChange={(e) => setEditSubject(e.target.value)}
+                  className="ps-input mt-1 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[var(--ink-muted)]">
+                  Nível / Série
+                </label>
+                <input
+                  type="text"
+                  value={editLevel}
+                  onChange={(e) => setEditLevel(e.target.value)}
+                  placeholder="Ex: Ensino Médio"
+                  className="ps-input mt-1 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[var(--ink-muted)]">
+                  Total de aulas
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={120}
+                  value={editTotalLessons}
+                  onChange={(e) => setEditTotalLessons(Number(e.target.value) || 12)}
+                  className="ps-input mt-1 font-mono-num text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[var(--ink-muted)]">
+                  Duração da aula (min)
+                </label>
+                <input
+                  type="number"
+                  min={15}
+                  max={240}
+                  value={editDurationMin}
+                  onChange={(e) => setEditDurationMin(Number(e.target.value) || 50)}
+                  className="ps-input mt-1 font-mono-num text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[var(--ink-muted)]">
+                  Aulas por semana
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={20}
+                  value={editLessonsPerWeek}
+                  onChange={(e) => setEditLessonsPerWeek(Number(e.target.value) || 2)}
+                  className="ps-input mt-1 font-mono-num text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[var(--ink-muted)]">
+                  Aulas seguidas por encontro
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={6}
+                  value={editConsecutiveLessons}
+                  onChange={(e) => setEditConsecutiveLessons(Number(e.target.value) || 1)}
+                  className="ps-input mt-1 font-mono-num text-sm"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={Boolean(busyId)}
+                onClick={() => setEditTarget(null)}
+                className="h-9 rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-4 text-sm font-medium text-[var(--ink-primary)]"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={Boolean(busyId)}
+                className="h-9 rounded-lg bg-[var(--accent)] px-4 text-sm font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-60"
+              >
+                {busyId === editTarget.cls.id ? "Salvando..." : "Salvar alterações"}
+              </button>
+            </div>
+          </form>
+        ) : null}
+      </ModalDialog>
 
       <ModalDialog
         open={Boolean(deleteTarget)}

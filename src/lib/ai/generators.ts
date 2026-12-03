@@ -6,6 +6,7 @@ import {
   buildExtractTopicsPrompt,
   buildGradingBatchPrompt,
   buildLessonPackagePrompt,
+  buildQuestionAuditPrompt,
   buildQuickLessonPrompt,
   buildRoadmapPrompt,
   buildTargetedAssessmentPrompt,
@@ -13,11 +14,14 @@ import {
   formatTopicsForPrompt,
   PEDAGOGICAL_SYSTEM_PROMPT,
 } from "./prompts";
+import { auditAssessmentQuestions } from "./question-validator";
 import {
+  AssessmentAuditSchema,
   AssessmentQuestionAISchema,
   DetailedLessonPlanSchema,
   ExtractedTopicsSchema,
   GeneratedAssessmentSchema,
+  type NormalizedAssessmentQuestion,
   normalizeGeneratedAssessment,
   normalizeLessonPlan,
   normalizeSemesterRoadmap,
@@ -149,13 +153,15 @@ async function sleepMs(ms: number) {
 
 async function generateStructured<SCHEMA extends z.ZodTypeAny>(
   schema: SCHEMA,
-  prompt: string
+  prompt: string,
+  options?: { temperature?: number; deadline?: number; maxPasses?: number }
 ): Promise<z.infer<SCHEMA>> {
   const candidates = getAiModelCandidates();
-  const deadline = Date.now() + TOTAL_AI_BUDGET_MS;
+  const deadline = options?.deadline ?? Date.now() + TOTAL_AI_BUDGET_MS;
+  const maxPasses = options?.maxPasses ?? MAX_QUEUE_PASSES;
   let lastError: unknown;
 
-  for (let pass = 0; pass < MAX_QUEUE_PASSES; pass++) {
+  for (let pass = 0; pass < maxPasses; pass++) {
     if (pass > 0) {
       const remainingBeforePass = deadline - Date.now();
       if (remainingBeforePass < 5_000) break;
@@ -175,6 +181,9 @@ async function generateStructured<SCHEMA extends z.ZodTypeAny>(
           system: PEDAGOGICAL_SYSTEM_PROMPT,
           output: Output.object({ schema }),
           prompt,
+          ...(options?.temperature !== undefined
+            ? { temperature: options.temperature }
+            : {}),
           ...(candidate.providerOptions
             ? { providerOptions: candidate.providerOptions }
             : {}),
@@ -188,12 +197,12 @@ async function generateStructured<SCHEMA extends z.ZodTypeAny>(
         lastError = error;
         const canRetry = shouldFallbackModelError(error);
         const hasMoreInQueue = i < candidates.length - 1;
-        const hasMorePasses = pass < MAX_QUEUE_PASSES - 1;
+        const hasMorePasses = pass < maxPasses - 1;
         if (canRetry && (hasMoreInQueue || hasMorePasses)) {
           const reason =
             error instanceof Error ? error.message.slice(0, 120) : "transient";
           console.warn(
-            `[PersonSchool AI] (tentativa ${pass + 1}/${MAX_QUEUE_PASSES}) ${candidate.provider}/${candidate.id} falhou (${reason}); tentando próximo modelo/rodada.`
+            `[PersonSchool AI] (tentativa ${pass + 1}/${maxPasses}) ${candidate.provider}/${candidate.id} falhou (${reason}); tentando próximo modelo/rodada.`
           );
           continue;
         }
@@ -203,6 +212,61 @@ async function generateStructured<SCHEMA extends z.ZodTypeAny>(
   }
 
   throw new Error(formatFriendlyAiError(lastError));
+}
+
+async function verifyAndFixAssessmentQuestionsAI(params: {
+  subject: string;
+  educationLevel?: string | null;
+  questions: NormalizedAssessmentQuestion[];
+  deadline: number;
+}): Promise<NormalizedAssessmentQuestion[]> {
+  const deterministicIssues = auditAssessmentQuestions(params.questions);
+  const remainingMs = params.deadline - Date.now();
+
+  // Só pula o passe de auditoria se não houver falhas estruturais e o tempo já estiver apertado
+  if (deterministicIssues.length === 0 && remainingMs < 15_000) {
+    return params.questions;
+  }
+  if (remainingMs < 4_500) {
+    return params.questions;
+  }
+
+  try {
+    const audit = await generateStructured(
+      AssessmentAuditSchema,
+      buildQuestionAuditPrompt({
+        subject: params.subject,
+        educationLevel: params.educationLevel,
+        questions: params.questions,
+        deterministicIssues,
+      }),
+      { temperature: 0.15, deadline: params.deadline, maxPasses: 1 }
+    );
+
+    if (!audit?.fixes || audit.fixes.length === 0) {
+      return params.questions;
+    }
+
+    const updated = [...params.questions];
+    for (const fix of audit.fixes) {
+      const idx = Math.round(fix.questionIndex);
+      if (idx < 0 || idx >= updated.length || !fix.correctedQuestion) continue;
+      const original = updated[idx];
+      updated[idx] = normalizeSingleQuestion({
+        ...fix.correctedQuestion,
+        topicIndex: original.topicIndex,
+        questionType: original.questionType,
+        points: original.points,
+      });
+    }
+    return updated;
+  } catch (err) {
+    console.warn(
+      "[PersonSchool AI] Auditoria automática ignorada por erro transitório:",
+      err instanceof Error ? err.message.slice(0, 100) : "unknown"
+    );
+    return params.questions;
+  }
 }
 
 export async function extractCurriculumTopicsAI(params: {
@@ -228,14 +292,26 @@ export async function generateDiagnosticAssessmentAI(params: {
   topics: TopicRecord[];
   questionCount?: number;
 }) {
+  const deadline = Date.now() + TOTAL_AI_BUDGET_MS;
   const raw = await generateStructured(
     GeneratedAssessmentSchema,
     buildDiagnosticPrompt({
       ...params,
       questionCount: params.questionCount ?? 10,
-    })
+    }),
+    { temperature: 0.35, deadline }
   );
-  return normalizeGeneratedAssessment(raw);
+  const normalized = normalizeGeneratedAssessment(raw);
+  const verifiedQuestions = await verifyAndFixAssessmentQuestionsAI({
+    subject: params.subject,
+    educationLevel: params.educationLevel,
+    questions: normalized.questions,
+    deadline,
+  });
+  return {
+    ...normalized,
+    questions: verifiedQuestions,
+  };
 }
 
 export async function gradeOpenEndedAnswersAI(params: {
@@ -254,7 +330,8 @@ export async function gradeOpenEndedAnswersAI(params: {
 
   const raw = await generateStructured(
     OpenEndedGradingBatchSchema,
-    buildGradingBatchPrompt(params)
+    buildGradingBatchPrompt(params),
+    { temperature: 0.2 }
   );
   return {
     results: raw.results.map((item) => ({
@@ -294,11 +371,23 @@ export async function generateTargetedAssessmentAI(params: {
   avoidPrompts?: string[];
   studentFocusNote?: string;
 }) {
+  const deadline = Date.now() + TOTAL_AI_BUDGET_MS;
   const raw = await generateStructured(
     GeneratedAssessmentSchema,
-    buildTargetedAssessmentPrompt(params)
+    buildTargetedAssessmentPrompt(params),
+    { temperature: 0.35, deadline }
   );
-  return normalizeGeneratedAssessment(raw);
+  const normalized = normalizeGeneratedAssessment(raw);
+  const verifiedQuestions = await verifyAndFixAssessmentQuestionsAI({
+    subject: params.subject,
+    educationLevel: params.educationLevel,
+    questions: normalized.questions,
+    deadline,
+  });
+  return {
+    ...normalized,
+    questions: verifiedQuestions,
+  };
 }
 
 export async function generateLessonPackageAI(params: {
@@ -326,7 +415,8 @@ export async function generateLessonPackageAI(params: {
 
   const planPromise = generateStructured(
     DetailedLessonPlanSchema,
-    buildLessonPackagePrompt(params)
+    buildLessonPackagePrompt(params),
+    { temperature: 0.45 }
   ).then(normalizeLessonPlan);
 
   const homeworkPromise = params.includeAssessment
@@ -453,9 +543,10 @@ export async function refineAssessmentAI(params: {
   instruction: string;
 }) {
   const topicIndexMap = new Map(params.topics.map((t, i) => [t.id, i]));
+  const deadline = Date.now() + TOTAL_AI_BUDGET_MS;
   const raw = await generateStructured(
     RefinedAssessmentSchema,
-    `Aplique a modificação solicitada pelo professor à avaliação abaixo. Preserve o vínculo com os topicIndex corretos.
+    `Aplique a modificação solicitada pelo professor à avaliação abaixo. Preserve o vínculo com os topicIndex corretos. Preencha verificationSteps conferindo contas e gabarito antes de responder.
 
 Disciplina: ${params.subject}
 Tipo: ${params.assessment.assessment_type}
@@ -482,11 +573,21 @@ ${JSON.stringify({
     rubric: q.rubric,
     points: q.points,
   })),
-})}`
+})}`,
+    { temperature: 0.35, deadline }
   );
+  const normalized = normalizeGeneratedAssessment(raw.assessment);
+  const verifiedQuestions = await verifyAndFixAssessmentQuestionsAI({
+    subject: params.subject,
+    questions: normalized.questions,
+    deadline,
+  });
   return {
     summaryOfChanges: raw.summaryOfChanges,
-    assessment: normalizeGeneratedAssessment(raw.assessment),
+    assessment: {
+      ...normalized,
+      questions: verifiedQuestions,
+    },
   };
 }
 
@@ -548,7 +649,8 @@ export async function generateQuickLessonAI(params: {
       topic: params.topic,
       durationMin: params.durationMin,
       commonMistakes: params.commonMistakes,
-    })
+    }),
+    { temperature: 0.45 }
   ).then(normalizeLessonPlan);
 
   const exercisesPromise = params.includeExercises
@@ -608,15 +710,28 @@ ${
     : "Crie uma abordagem nova e contextualizada sobre o mesmo assunto."
 }
 
-Regras:
-- Se questionType = "multiple_choice": forneça 4 alternativas plausíveis (options) com distractorRationale e correctOptionIndex (0..3); expectedAnswer = null e rubric = null.
+Regras anti-erro:
+- Preencha \`verificationSteps\` resolvendo a questão por completo passo a passo ANTES de definir o gabarito final, conferindo contas, sinais e unidades.
+- Garanta enunciado autossuficiente (sem dados faltantes) e exemplo/cenário claro e dinâmico do cotidiano.
+- Se questionType = "multiple_choice": forneça 4 alternativas realmente distintas entre si (sem equivalentes nem "Todas/Nenhuma das anteriores"), com distractorRationale explicando cada erro e correctOptionIndex (0..3) exato; expectedAnswer = null e rubric = null.
 - Se questionType = "open_ended": preencha expectedAnswer e rubric completa; options = null e correctOptionIndex = null.
 - Se uma imagem/diagrama didático ajudar, preencha suggestedImageQuery; senão null.`;
 
-  const raw = await generateStructured(AssessmentQuestionAISchema, prompt);
-  return normalizeSingleQuestion({
+  const deadline = Date.now() + TOTAL_AI_BUDGET_MS;
+  const raw = await generateStructured(AssessmentQuestionAISchema, prompt, {
+    temperature: 0.35,
+    deadline,
+  });
+  const normalized = normalizeSingleQuestion({
     ...raw,
     questionType: params.questionType,
     points: params.points ?? raw.points,
   });
+  const [verified] = await verifyAndFixAssessmentQuestionsAI({
+    subject: params.subject,
+    educationLevel: params.educationLevel,
+    questions: [normalized],
+    deadline,
+  });
+  return verified;
 }

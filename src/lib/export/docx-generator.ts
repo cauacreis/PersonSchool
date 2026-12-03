@@ -17,6 +17,7 @@ import type { InstitutionalHeaderData } from "@/lib/supabase/profile-header";
 import {
   formatMathReadableFallback,
   parseMathSegments,
+  tokenizeMathReadableRuns,
 } from "@/lib/math/format-math";
 import {
   ASSESSMENT_TYPE_LABELS,
@@ -57,6 +58,33 @@ export function formatMathForDocx(raw: string | null | undefined): string {
     .trim();
 }
 
+function makeDocxTextRuns(
+  raw: string | null | undefined,
+  style: {
+    bold?: boolean;
+    italics?: boolean;
+    size: number;
+    color: string;
+  }
+): TextRun[] {
+  const runs = tokenizeMathReadableRuns(raw);
+  if (runs.length === 0) {
+    return [new TextRun({ text: "", ...style })];
+  }
+  return runs.map(
+    (r) =>
+      new TextRun({
+        text: r.text,
+        bold: style.bold,
+        italics: style.italics,
+        size: style.size,
+        color: style.color,
+        superScript: r.script === "sup",
+        subScript: r.script === "sub",
+      })
+  );
+}
+
 export function sanitizeDownloadFilename(
   raw: string,
   fallback = "documento"
@@ -75,27 +103,21 @@ function makeTitle(text: string): Paragraph {
   return new Paragraph({
     heading: HeadingLevel.TITLE,
     spacing: { after: 100 },
-    children: [
-      new TextRun({
-        text: formatMathForDocx(text),
-        bold: true,
-        size: 34,
-        color: INK_PRIMARY_HEX,
-      }),
-    ],
+    children: makeDocxTextRuns(text, {
+      bold: true,
+      size: 34,
+      color: INK_PRIMARY_HEX,
+    }),
   });
 }
 
 function makeSubtitle(text: string): Paragraph {
   return new Paragraph({
     spacing: { after: 140 },
-    children: [
-      new TextRun({
-        text: formatMathForDocx(text),
-        size: 20,
-        color: INK_MUTED_HEX,
-      }),
-    ],
+    children: makeDocxTextRuns(text, {
+      size: 20,
+      color: INK_MUTED_HEX,
+    }),
   });
 }
 
@@ -111,14 +133,11 @@ function makeSectionHeading(text: string): Paragraph {
         color: ACCENT_HEX,
       },
     },
-    children: [
-      new TextRun({
-        text: formatMathForDocx(text),
-        bold: true,
-        size: 24,
-        color: ACCENT_HEX,
-      }),
-    ],
+    children: makeDocxTextRuns(text, {
+      bold: true,
+      size: 24,
+      color: ACCENT_HEX,
+    }),
   });
 }
 
@@ -127,14 +146,11 @@ function makeSubHeading(text: string): Paragraph {
     heading: HeadingLevel.HEADING_3,
     keepNext: true,
     spacing: { before: 160, after: 60 },
-    children: [
-      new TextRun({
-        text: formatMathForDocx(text),
-        bold: true,
-        size: 21,
-        color: INK_PRIMARY_HEX,
-      }),
-    ],
+    children: makeDocxTextRuns(text, {
+      bold: true,
+      size: 21,
+      color: INK_PRIMARY_HEX,
+    }),
   });
 }
 
@@ -151,8 +167,7 @@ function makeBody(text: string, boldPrefix?: string): Paragraph {
     );
   }
   runs.push(
-    new TextRun({
-      text: formatMathForDocx(text),
+    ...makeDocxTextRuns(text, {
       size: 20,
       color: INK_PRIMARY_HEX,
     })
@@ -167,13 +182,10 @@ function makeBullet(text: string): Paragraph {
   return new Paragraph({
     bullet: { level: 0 },
     spacing: { after: 60 },
-    children: [
-      new TextRun({
-        text: formatMathForDocx(text),
-        size: 20,
-        color: INK_PRIMARY_HEX,
-      }),
-    ],
+    children: makeDocxTextRuns(text, {
+      size: 20,
+      color: INK_PRIMARY_HEX,
+    }),
   });
 }
 
@@ -200,13 +212,10 @@ function makeCalloutBox(
         (line) =>
           new Paragraph({
             spacing: { after: 50 },
-            children: [
-              new TextRun({
-                text: formatMathForDocx(line),
-                size: 19,
-                color: INK_PRIMARY_HEX,
-              }),
-            ],
+            children: makeDocxTextRuns(line, {
+              size: 19,
+              color: INK_PRIMARY_HEX,
+            }),
           })
       ),
   ];
@@ -254,14 +263,11 @@ function makeTableCell(
     children: [
       new Paragraph({
         spacing: { after: 0 },
-        children: [
-          new TextRun({
-            text: formatMathForDocx(text),
-            bold: options?.bold ?? false,
-            size: 18,
-            color: options?.color ?? INK_PRIMARY_HEX,
-          }),
-        ],
+        children: makeDocxTextRuns(text, {
+          bold: options?.bold ?? false,
+          size: 18,
+          color: options?.color ?? INK_PRIMARY_HEX,
+        }),
       }),
     ],
   });
@@ -769,8 +775,7 @@ function appendQuestionsToDocx(
             size: 21,
             color: INK_PRIMARY_HEX,
           }),
-          new TextRun({
-            text: formatMathForDocx(q.prompt),
+          ...makeDocxTextRuns(q.prompt, {
             bold: true,
             size: 21,
             color: INK_PRIMARY_HEX,
@@ -799,13 +804,26 @@ function appendQuestionsToDocx(
             spacing: { after: 45 },
             children: [
               new TextRun({
-                text: `(${letter}) ${formatMathForDocx(opt.label)}${
-                  isCorrect ? "  [CORRETA]" : ""
-                }`,
+                text: `(${letter}) `,
                 bold: isCorrect,
                 size: 20,
                 color: isCorrect ? ACCENT_HEX : INK_PRIMARY_HEX,
               }),
+              ...makeDocxTextRuns(opt.label, {
+                bold: isCorrect,
+                size: 20,
+                color: isCorrect ? ACCENT_HEX : INK_PRIMARY_HEX,
+              }),
+              ...(isCorrect
+                ? [
+                    new TextRun({
+                      text: "  [CORRETA]",
+                      bold: true,
+                      size: 20,
+                      color: ACCENT_HEX,
+                    }),
+                  ]
+                : []),
             ],
           })
         );
@@ -959,14 +977,11 @@ export async function buildAssessmentDocxBuffer(params: {
     children.push(
       new Paragraph({
         spacing: { before: 140, after: 140 },
-        children: [
-          new TextRun({
-            text: formatMathForDocx(assessment.instructions),
-            italics: true,
-            size: 20,
-            color: INK_MUTED_HEX,
-          }),
-        ],
+        children: makeDocxTextRuns(assessment.instructions, {
+          italics: true,
+          size: 20,
+          color: INK_MUTED_HEX,
+        }),
       })
     );
   }

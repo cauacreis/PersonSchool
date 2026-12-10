@@ -37,6 +37,7 @@ export async function POST(
       consecutiveLessons: workspace.classRecord.consecutive_lessons ?? 1,
       topics: workspace.topics,
       mastery: workspace.mastery,
+      teacherId: auth.user.id,
     });
 
     const saved = await replaceClassRoadmap({

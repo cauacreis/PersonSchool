@@ -77,6 +77,7 @@ export async function POST(request: Request) {
       commonMistakes: cleanMistakes,
       includeExercises: input.includeExercises,
       questionCount: input.questionCount,
+      teacherId: auth.user.id,
     });
 
     // Save automatically to history if 0003 migration is applied

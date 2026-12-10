@@ -75,6 +75,7 @@ export async function POST(request: Request) {
         bnccEnabled,
         totalLessons,
         syllabusText: extractedText,
+        teacherId: auth.user.id,
       });
 
       return NextResponse.json({
@@ -105,6 +106,7 @@ export async function POST(request: Request) {
       bnccEnabled: parsed.data.bnccEnabled,
       totalLessons: parsed.data.totalLessons,
       syllabusText: cleanText,
+      teacherId: auth.user.id,
     });
 
     return NextResponse.json({

@@ -1,6 +1,7 @@
 import { generateText, Output } from "ai";
 import type { z } from "zod";
 import { getAiModelCandidates } from "./client";
+import { recordAiUsageLog, type AiUsageActionType } from "./usage-logger";
 import {
   buildDiagnosticPrompt,
   buildExtractTopicsPrompt,
@@ -154,7 +155,12 @@ async function sleepMs(ms: number) {
 async function generateStructured<SCHEMA extends z.ZodTypeAny>(
   schema: SCHEMA,
   prompt: string,
-  options?: { temperature?: number; deadline?: number; maxPasses?: number }
+  options?: {
+    temperature?: number;
+    deadline?: number;
+    maxPasses?: number;
+    telemetry?: { teacherId?: string | null; actionType: AiUsageActionType };
+  }
 ): Promise<z.infer<SCHEMA>> {
   const candidates = getAiModelCandidates();
   const deadline = options?.deadline ?? Date.now() + TOTAL_AI_BUDGET_MS;
@@ -175,8 +181,9 @@ async function generateStructured<SCHEMA extends z.ZodTypeAny>(
         break;
       }
 
+      const startedAt = Date.now();
       try {
-        const { output } = await generateText({
+        const { output, usage } = await generateText({
           model: candidate.model,
           system: PEDAGOGICAL_SYSTEM_PROMPT,
           output: Output.object({ schema }),
@@ -192,9 +199,33 @@ async function generateStructured<SCHEMA extends z.ZodTypeAny>(
             Math.min(candidate.timeoutMs, remainingMs)
           ),
         });
+        if (options?.telemetry) {
+          void recordAiUsageLog({
+            teacherId: options.telemetry.teacherId,
+            actionType: options.telemetry.actionType,
+            provider: candidate.provider,
+            modelId: candidate.id,
+            inputTokens: usage?.inputTokens ?? 0,
+            outputTokens: usage?.outputTokens ?? 0,
+            latencyMs: Date.now() - startedAt,
+            success: true,
+          });
+        }
         return output as z.infer<SCHEMA>;
       } catch (error) {
         lastError = error;
+        if (options?.telemetry) {
+          void recordAiUsageLog({
+            teacherId: options.telemetry.teacherId,
+            actionType: options.telemetry.actionType,
+            provider: candidate.provider,
+            modelId: candidate.id,
+            inputTokens: 0,
+            outputTokens: 0,
+            latencyMs: Date.now() - startedAt,
+            success: false,
+          });
+        }
         const canRetry = shouldFallbackModelError(error);
         const hasMoreInQueue = i < candidates.length - 1;
         const hasMorePasses = pass < maxPasses - 1;
@@ -219,6 +250,7 @@ async function verifyAndFixAssessmentQuestionsAI(params: {
   educationLevel?: string | null;
   questions: NormalizedAssessmentQuestion[];
   deadline: number;
+  teacherId?: string | null;
 }): Promise<NormalizedAssessmentQuestion[]> {
   const deterministicIssues = auditAssessmentQuestions(params.questions);
   const remainingMs = params.deadline - Date.now();
@@ -240,7 +272,15 @@ async function verifyAndFixAssessmentQuestionsAI(params: {
         questions: params.questions,
         deterministicIssues,
       }),
-      { temperature: 0.15, deadline: params.deadline, maxPasses: 1 }
+      {
+        temperature: 0.15,
+        deadline: params.deadline,
+        maxPasses: 1,
+        telemetry: {
+          teacherId: params.teacherId,
+          actionType: "audit_questions",
+        },
+      }
     );
 
     if (!audit?.fixes || audit.fixes.length === 0) {
@@ -275,10 +315,17 @@ export async function extractCurriculumTopicsAI(params: {
   bnccEnabled: boolean;
   totalLessons: number;
   syllabusText: string;
+  teacherId?: string | null;
 }) {
   const result = await generateStructured(
     ExtractedTopicsSchema,
-    buildExtractTopicsPrompt(params)
+    buildExtractTopicsPrompt(params),
+    {
+      telemetry: {
+        teacherId: params.teacherId,
+        actionType: "extract_topics",
+      },
+    }
   );
   if (!result.topics || result.topics.length === 0) {
     throw new Error("A IA não identificou tópicos suficientes na ementa.");
@@ -291,6 +338,7 @@ export async function generateDiagnosticAssessmentAI(params: {
   educationLevel?: string | null;
   topics: TopicRecord[];
   questionCount?: number;
+  teacherId?: string | null;
 }) {
   const deadline = Date.now() + TOTAL_AI_BUDGET_MS;
   const raw = await generateStructured(
@@ -299,7 +347,14 @@ export async function generateDiagnosticAssessmentAI(params: {
       ...params,
       questionCount: params.questionCount ?? 10,
     }),
-    { temperature: 0.35, deadline }
+    {
+      temperature: 0.35,
+      deadline,
+      telemetry: {
+        teacherId: params.teacherId,
+        actionType: "diagnostic",
+      },
+    }
   );
   const normalized = normalizeGeneratedAssessment(raw);
   const verifiedQuestions = await verifyAndFixAssessmentQuestionsAI({
@@ -307,6 +362,7 @@ export async function generateDiagnosticAssessmentAI(params: {
     educationLevel: params.educationLevel,
     questions: normalized.questions,
     deadline,
+    teacherId: params.teacherId,
   });
   return {
     ...normalized,
@@ -323,6 +379,7 @@ export async function gradeOpenEndedAnswersAI(params: {
     rubric: unknown;
     studentAnswer: string;
   }[];
+  teacherId?: string | null;
 }) {
   if (params.items.length === 0) {
     return { results: [] };
@@ -331,7 +388,13 @@ export async function gradeOpenEndedAnswersAI(params: {
   const raw = await generateStructured(
     OpenEndedGradingBatchSchema,
     buildGradingBatchPrompt(params),
-    { temperature: 0.2 }
+    {
+      temperature: 0.2,
+      telemetry: {
+        teacherId: params.teacherId,
+        actionType: "grade_open_ended",
+      },
+    }
   );
   return {
     results: raw.results.map((item) => ({
@@ -350,10 +413,17 @@ export async function generateSemesterRoadmapAI(params: {
   consecutiveLessons?: number;
   topics: TopicRecord[];
   mastery: MasteryReport;
+  teacherId?: string | null;
 }) {
   const raw = await generateStructured(
     SemesterRoadmapSchema,
-    buildRoadmapPrompt(params)
+    buildRoadmapPrompt(params),
+    {
+      telemetry: {
+        teacherId: params.teacherId,
+        actionType: "roadmap",
+      },
+    }
   );
   return normalizeSemesterRoadmap(raw, params.lessonDurationMin);
 }
@@ -370,12 +440,20 @@ export async function generateTargetedAssessmentAI(params: {
   lessonContext?: string;
   avoidPrompts?: string[];
   studentFocusNote?: string;
+  teacherId?: string | null;
 }) {
   const deadline = Date.now() + TOTAL_AI_BUDGET_MS;
   const raw = await generateStructured(
     GeneratedAssessmentSchema,
     buildTargetedAssessmentPrompt(params),
-    { temperature: 0.35, deadline }
+    {
+      temperature: 0.35,
+      deadline,
+      telemetry: {
+        teacherId: params.teacherId,
+        actionType: "targeted_assessment",
+      },
+    }
   );
   const normalized = normalizeGeneratedAssessment(raw);
   const verifiedQuestions = await verifyAndFixAssessmentQuestionsAI({
@@ -383,6 +461,7 @@ export async function generateTargetedAssessmentAI(params: {
     educationLevel: params.educationLevel,
     questions: normalized.questions,
     deadline,
+    teacherId: params.teacherId,
   });
   return {
     ...normalized,
@@ -400,6 +479,7 @@ export async function generateLessonPackageAI(params: {
   mastery: MasteryReport;
   previousLessonsSummary: string;
   includeAssessment: boolean;
+  teacherId?: string | null;
 }) {
   const topicIndexMap = new Map(params.topics.map((t, i) => [t.id, i]));
   const focusIndexes = (params.lesson.topic_ids || [])
@@ -416,7 +496,13 @@ export async function generateLessonPackageAI(params: {
   const planPromise = generateStructured(
     DetailedLessonPlanSchema,
     buildLessonPackagePrompt(params),
-    { temperature: 0.45 }
+    {
+      temperature: 0.45,
+      telemetry: {
+        teacherId: params.teacherId,
+        actionType: "lesson_package",
+      },
+    }
   ).then(normalizeLessonPlan);
 
   const homeworkPromise = params.includeAssessment
@@ -433,6 +519,7 @@ export async function generateLessonPackageAI(params: {
             : params.topics.map((_, idx) => idx),
         mastery: params.mastery,
         lessonContext: `Aula ${params.lesson.lesson_number} (${params.unitTitle}): ${params.lesson.title}`,
+        teacherId: params.teacherId,
       })
     : Promise.resolve(null);
 
@@ -460,6 +547,7 @@ export async function refineRoadmapAI(params: {
     lessons: LessonRecord[];
   }[];
   instruction: string;
+  teacherId?: string | null;
 }) {
   const raw = await generateStructured(
     RefinedRoadmapSchema,
@@ -491,7 +579,13 @@ ${JSON.stringify(
       topicIds: l.topic_ids,
     })),
   }))
-)}`
+)}`,
+    {
+      telemetry: {
+        teacherId: params.teacherId,
+        actionType: "refine_roadmap",
+      },
+    }
   );
   return {
     summaryOfChanges: raw.summaryOfChanges,
@@ -506,6 +600,7 @@ export async function refineLessonAI(params: {
   lesson: LessonRecord;
   currentPlan: LessonPlanContent | null;
   instruction: string;
+  teacherId?: string | null;
 }) {
   const raw = await generateStructured(
     RefinedLessonSchema,
@@ -525,7 +620,13 @@ ${JSON.stringify({
   durationMin: params.lesson.duration_min,
   diagnosticRationale: params.lesson.diagnostic_rationale,
   planContent: params.currentPlan,
-})}`
+})}`,
+    {
+      telemetry: {
+        teacherId: params.teacherId,
+        actionType: "refine_lesson",
+      },
+    }
   );
   return {
     ...raw,
@@ -541,6 +642,7 @@ export async function refineAssessmentAI(params: {
   assessment: AssessmentRecord;
   questions: AssessmentQuestionRecord[];
   instruction: string;
+  teacherId?: string | null;
 }) {
   const topicIndexMap = new Map(params.topics.map((t, i) => [t.id, i]));
   const deadline = Date.now() + TOTAL_AI_BUDGET_MS;
@@ -574,13 +676,21 @@ ${JSON.stringify({
     points: q.points,
   })),
 })}`,
-    { temperature: 0.35, deadline }
+    {
+      temperature: 0.35,
+      deadline,
+      telemetry: {
+        teacherId: params.teacherId,
+        actionType: "refine_assessment",
+      },
+    }
   );
   const normalized = normalizeGeneratedAssessment(raw.assessment);
   const verifiedQuestions = await verifyAndFixAssessmentQuestionsAI({
     subject: params.subject,
     questions: normalized.questions,
     deadline,
+    teacherId: params.teacherId,
   });
   return {
     summaryOfChanges: raw.summaryOfChanges,
@@ -599,6 +709,7 @@ export async function generateQuickLessonAI(params: {
   commonMistakes?: string | null;
   includeExercises: boolean;
   questionCount: number;
+  teacherId?: string | null;
 }) {
   const virtualTopic: TopicRecord = {
     id: "quick-topic",
@@ -650,7 +761,13 @@ export async function generateQuickLessonAI(params: {
       durationMin: params.durationMin,
       commonMistakes: params.commonMistakes,
     }),
-    { temperature: 0.45 }
+    {
+      temperature: 0.45,
+      telemetry: {
+        teacherId: params.teacherId,
+        actionType: "quick_lesson",
+      },
+    }
   ).then(normalizeLessonPlan);
 
   const exercisesPromise = params.includeExercises
@@ -664,6 +781,7 @@ export async function generateQuickLessonAI(params: {
         focusTopicIndexes: [0],
         mastery: emptyMastery,
         lessonContext: `Aula avulsa rápida (${params.durationMin} min): ${params.topic}`,
+        teacherId: params.teacherId,
       })
     : Promise.resolve(null);
 
@@ -688,6 +806,7 @@ export async function regenerateSingleQuestionAI(params: {
   currentPrompt: string;
   instruction?: string | null;
   points?: number;
+  teacherId?: string | null;
 }) {
   const prompt = `Crie UMA NOVA QUESTÃO inédita para substituir a questão atual abaixo, mantendo alinhamento com a disciplina e o tópico.
 
@@ -721,6 +840,10 @@ Regras anti-erro:
   const raw = await generateStructured(AssessmentQuestionAISchema, prompt, {
     temperature: 0.35,
     deadline,
+    telemetry: {
+      teacherId: params.teacherId,
+      actionType: "regenerate_question",
+    },
   });
   const normalized = normalizeSingleQuestion({
     ...raw,
@@ -732,6 +855,7 @@ Regras anti-erro:
     educationLevel: params.educationLevel,
     questions: [normalized],
     deadline,
+    teacherId: params.teacherId,
   });
   return verified;
 }

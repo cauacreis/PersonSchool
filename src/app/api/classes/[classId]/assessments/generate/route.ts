@@ -89,6 +89,7 @@ export async function POST(
       mastery: workspace.mastery,
       lessonContext,
       avoidPrompts,
+      teacherId: auth.user.id,
     });
 
     const saved = await persistGeneratedAssessment({

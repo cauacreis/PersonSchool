@@ -63,6 +63,7 @@ export async function POST(
       mastery: workspace.mastery,
       previousLessonsSummary: previousLessons,
       includeAssessment: parsed.data.includeAssessment,
+      teacherId: auth.user.id,
     });
 
     const { data: updatedLesson, error: updateError } = await auth.supabase

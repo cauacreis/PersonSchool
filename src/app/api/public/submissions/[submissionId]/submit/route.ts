@@ -99,7 +99,7 @@ export async function POST(
       await Promise.all([
         admin
           .from("classes")
-          .select("subject, education_level")
+          .select("subject, education_level, teacher_id")
           .eq("id", assessment.class_id)
           .single(),
         admin
@@ -221,6 +221,7 @@ export async function POST(
         questions: stage1Questions,
         existingAnswers,
         topics,
+        teacherId: classRow?.teacher_id ?? null,
       });
 
       // Keep submission in_progress while moving to Stage 2
@@ -283,6 +284,7 @@ export async function POST(
           } (desempenho na Etapa 1: ${Math.round(
             stage1Graded.submission.total_score_pct ?? 0
           )}%). Crie questões inéditas com novos valores e situações diferentes da Etapa 1 para evitar cola entre colegas.`,
+          teacherId: classRow?.teacher_id ?? null,
         });
 
         const stage2Rows = mapGeneratedQuestionsToRows(
@@ -342,6 +344,7 @@ export async function POST(
       existingAnswers,
       topics,
       finalizeSubmission,
+      teacherId: classRow?.teacher_id ?? null,
     });
 
     const feedbackPayload = buildStudentFeedbackPayload({

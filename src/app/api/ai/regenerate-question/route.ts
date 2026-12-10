@@ -54,6 +54,7 @@ export async function POST(request: Request) {
       currentPrompt: sanitizePlainText(d.currentPrompt, 4000),
       instruction: d.instruction ? sanitizePlainText(d.instruction, 600) : null,
       points: d.points,
+      teacherId: auth.user.id,
     });
 
     return NextResponse.json({ question });

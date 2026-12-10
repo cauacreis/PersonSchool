@@ -4,11 +4,14 @@ import { Plus, Zap } from "lucide-react";
 import { AccountPrivacyControls } from "@/components/dashboard/account-privacy-controls";
 import { DashboardClassGrid } from "@/components/dashboard/dashboard-class-grid";
 import { InstitutionalHeaderCard } from "@/components/dashboard/institutional-header-card";
+import { TimeSavedCard } from "@/components/dashboard/time-saved-card";
 import { AppHeader } from "@/components/layout/app-header";
 import { classifyMasteryBand } from "@/lib/analytics/mastery";
+import { normalizeTimeBaseline } from "@/lib/analytics/time-saved";
 import { getAuthenticatedTeacher } from "@/lib/supabase/server";
+import { isMissingTableError } from "@/lib/supabase/schema-compat";
 import { formatPct } from "@/lib/utils";
-import type { ClassRecord } from "@/types/domain";
+import type { ClassRecord, ProfileRecord } from "@/types/domain";
 
 export const dynamic = "force-dynamic";
 
@@ -38,34 +41,58 @@ export default async function DashboardPage() {
     redirect("/login");
   }
 
-  const [{ data: profile }, { data: classesData }] = await Promise.all([
-    auth.supabase
-      .from("profiles")
-      .select("*")
-      .eq("id", auth.user.id)
-      .maybeSingle(),
-    auth.supabase
-      .from("classes")
-      .select("*")
-      .order("updated_at", { ascending: false }),
-  ]);
+  const [{ data: profileData }, { data: classesData }, quickLessonsRes] =
+    await Promise.all([
+      auth.supabase
+        .from("profiles")
+        .select("*")
+        .eq("id", auth.user.id)
+        .maybeSingle(),
+      auth.supabase
+        .from("classes")
+        .select("*")
+        .order("updated_at", { ascending: false }),
+      auth.supabase
+        .from("quick_lessons")
+        .select("id, created_at")
+        .eq("teacher_id", auth.user.id),
+    ]);
+
+  const profile = (profileData || null) as ProfileRecord | null;
+  const quickLessonsRows =
+    quickLessonsRes.error && isMissingTableError(quickLessonsRes.error)
+      ? []
+      : (quickLessonsRes.data || []) as { id: string; created_at: string }[];
 
   const classes = (classesData || []) as ClassRecord[];
   const classIds = classes.map((c) => c.id);
 
   let studentsRows: { id: string; class_id: string }[] = [];
-  let lessonsRows: { id: string; class_id: string; status: string }[] = [];
+  let lessonsRows: {
+    id: string;
+    class_id: string;
+    status: string;
+    created_at: string;
+    updated_at: string;
+  }[] = [];
   let assessmentsRows: {
     id: string;
     class_id: string;
     assessment_type: string;
     status: string;
+    created_at: string;
   }[] = [];
   let submissionsRows: {
     id: string;
     assessment_id: string;
     status: string;
     total_score_pct: number | null;
+  }[] = [];
+  let openEndedAnswersRows: {
+    id: string;
+    written_answer: string | null;
+    score_pct: number | null;
+    updated_at: string;
   }[] = [];
 
   if (classIds.length > 0) {
@@ -76,11 +103,11 @@ export default async function DashboardPage() {
         .in("class_id", classIds),
       auth.supabase
         .from("lessons")
-        .select("id, class_id, status")
+        .select("id, class_id, status, created_at, updated_at")
         .in("class_id", classIds),
       auth.supabase
         .from("assessments")
-        .select("id, class_id, assessment_type, status")
+        .select("id, class_id, assessment_type, status, created_at")
         .in("class_id", classIds),
     ]);
 
@@ -95,6 +122,17 @@ export default async function DashboardPage() {
         .select("id, assessment_id, status, total_score_pct")
         .in("assessment_id", assessmentIds);
       submissionsRows = subRes.data || [];
+
+      const submissionIds = submissionsRows.map((s) => s.id);
+      if (submissionIds.length > 0) {
+        const ansRes = await auth.supabase
+          .from("submission_answers")
+          .select("id, written_answer, score_pct, updated_at")
+          .in("submission_id", submissionIds)
+          .not("written_answer", "is", null)
+          .not("score_pct", "is", null);
+        openEndedAnswersRows = ansRes.data || [];
+      }
     }
   }
 
@@ -143,6 +181,42 @@ export default async function DashboardPage() {
     measuredScores.length > 0
       ? measuredScores.reduce((a, b) => a + b, 0) / measuredScores.length
       : null;
+
+  const now = new Date();
+  const monthStartIso = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)
+  ).toISOString();
+
+  const detailedLessonsAll = lessonsRows.filter(
+    (l) => l.status === "detailed" || l.status === "taught"
+  );
+  const gradedWrittenAll = openEndedAnswersRows.filter(
+    (a) => Boolean(a.written_answer?.trim()) && a.score_pct !== null
+  );
+
+  const monthCounts = {
+    detailedLessons: detailedLessonsAll.filter(
+      (l) => (l.updated_at || l.created_at) >= monthStartIso
+    ).length,
+    quickLessons: quickLessonsRows.filter(
+      (q) => q.created_at >= monthStartIso
+    ).length,
+    generatedAssessments: assessmentsRows.filter(
+      (a) => a.created_at >= monthStartIso
+    ).length,
+    aiGradedOpenEndedAnswers: gradedWrittenAll.filter(
+      (a) => a.updated_at >= monthStartIso
+    ).length,
+  };
+
+  const totalCounts = {
+    detailedLessons: detailedLessonsAll.length,
+    quickLessons: quickLessonsRows.length,
+    generatedAssessments: assessmentsRows.length,
+    aiGradedOpenEndedAnswers: gradedWrittenAll.length,
+  };
+
+  const initialBaseline = normalizeTimeBaseline(profile?.time_baseline);
 
   return (
     <div className="min-h-dvh bg-[var(--bg-page)]">
@@ -221,6 +295,12 @@ export default async function DashboardPage() {
             </p>
           </div>
         </section>
+
+        <TimeSavedCard
+          monthCounts={monthCounts}
+          totalCounts={totalCounts}
+          initialBaseline={initialBaseline}
+        />
 
         {/* Class cards */}
         <section aria-label="Lista de turmas" className="mt-8">

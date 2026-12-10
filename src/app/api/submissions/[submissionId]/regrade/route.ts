@@ -62,6 +62,7 @@ export async function POST(
       subject: classRecord?.subject || "Disciplina",
       questions: (questions || []) as AssessmentQuestionRecord[],
       existingAnswers: (existingAnswers || []) as SubmissionAnswerRecord[],
+      teacherId: auth.user.id,
     });
 
     return NextResponse.json(result);

@@ -2,8 +2,10 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { loadClassWorkspaceData } from "@/lib/analytics/load-class-data";
 import { generateLessonPackageAI } from "@/lib/ai/generators";
-import { jsonError, requireTeacherApi } from "@/lib/api/http";
+import { aiRouteErrorResponse, jsonError, requireTeacherApi } from "@/lib/api/http";
 import { persistGeneratedAssessment } from "@/lib/assessments/persistence";
+import { CREDIT_COSTS_TENTHS } from "@/lib/credits/costs";
+import { withCreditReservation } from "@/lib/credits/service";
 
 export const maxDuration = 60;
 
@@ -53,17 +55,25 @@ export async function POST(
       .map((l) => `Aula ${l.lesson_number}: ${l.title} (${l.lesson_type})`)
       .join("\n");
 
-    const pkg = await generateLessonPackageAI({
-      subject: workspace.classRecord.subject,
-      educationLevel: workspace.classRecord.education_level,
-      lesson: lessonRow,
-      unitTitle: unit?.title || "Unidade",
-      essentialQuestion: unit?.essential_question || "",
-      topics: workspace.topics,
-      mastery: workspace.mastery,
-      previousLessonsSummary: previousLessons,
-      includeAssessment: parsed.data.includeAssessment,
+    const pkg = await withCreditReservation({
       teacherId: auth.user.id,
+      emailConfirmed: Boolean(auth.user.email_confirmed_at),
+      actionType: "lesson_package",
+      costTenths: CREDIT_COSTS_TENTHS.lesson_package,
+      metadata: { lessonId },
+      run: () =>
+        generateLessonPackageAI({
+          subject: workspace.classRecord.subject,
+          educationLevel: workspace.classRecord.education_level,
+          lesson: lessonRow,
+          unitTitle: unit?.title || "Unidade",
+          essentialQuestion: unit?.essential_question || "",
+          topics: workspace.topics,
+          mastery: workspace.mastery,
+          previousLessonsSummary: previousLessons,
+          includeAssessment: parsed.data.includeAssessment,
+          teacherId: auth.user.id,
+        }),
     });
 
     const { data: updatedLesson, error: updateError } = await auth.supabase
@@ -105,10 +115,9 @@ export async function POST(
       createdAssessment,
     });
   } catch (error) {
-    const message =
-      error instanceof Error
-        ? error.message
-        : "Não foi possível gerar o plano de aula.";
-    return jsonError(message, 500);
+    return aiRouteErrorResponse(
+      error,
+      "Não foi possível gerar o plano de aula."
+    );
   }
 }

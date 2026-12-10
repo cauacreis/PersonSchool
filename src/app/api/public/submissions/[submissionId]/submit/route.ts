@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { generateTargetedAssessmentAI } from "@/lib/ai/generators";
 import { jsonError } from "@/lib/api/http";
+import { CREDIT_COSTS_TENTHS } from "@/lib/credits/costs";
+import { withCreditReservation } from "@/lib/credits/service";
 import { gradeSubmissionWithAI } from "@/lib/assessments/grading";
 import { mapGeneratedQuestionsToRows } from "@/lib/assessments/persistence";
 import {
@@ -269,22 +271,30 @@ export async function POST(
           answers: stage1Graded.answers,
         });
 
-        const stage2Gen = await generateTargetedAssessmentAI({
-          subject: classRow?.subject || "Disciplina",
-          educationLevel: classRow?.education_level || null,
-          assessmentType: "diagnostic",
-          titleHint: `${assessment.title} — Etapa 2 personalizada`,
-          questionCount: Math.min(4, Math.max(3, focusIndexes.length + 1)),
-          topics,
-          focusTopicIndexes: focusIndexes,
-          mastery: stage1Mastery,
-          avoidPrompts: stage1Questions.map((q) => q.prompt),
-          studentFocusNote: `Etapa 2 individualizada para ${
-            studentRow?.display_name || "o estudante"
-          } (desempenho na Etapa 1: ${Math.round(
-            stage1Graded.submission.total_score_pct ?? 0
-          )}%). Crie questões inéditas com novos valores e situações diferentes da Etapa 1 para evitar cola entre colegas.`,
+        const stage2Gen = await withCreditReservation({
           teacherId: classRow?.teacher_id ?? null,
+          emailConfirmed: false,
+          actionType: "diagnostic_stage2",
+          costTenths: CREDIT_COSTS_TENTHS.diagnostic_or_assessment,
+          metadata: { assessmentId: assessment.id, submissionId, stage: 2 },
+          run: () =>
+            generateTargetedAssessmentAI({
+              subject: classRow?.subject || "Disciplina",
+              educationLevel: classRow?.education_level || null,
+              assessmentType: "diagnostic",
+              titleHint: `${assessment.title} — Etapa 2 personalizada`,
+              questionCount: Math.min(4, Math.max(3, focusIndexes.length + 1)),
+              topics,
+              focusTopicIndexes: focusIndexes,
+              mastery: stage1Mastery,
+              avoidPrompts: stage1Questions.map((q) => q.prompt),
+              studentFocusNote: `Etapa 2 individualizada para ${
+                studentRow?.display_name || "o estudante"
+              } (desempenho na Etapa 1: ${Math.round(
+                stage1Graded.submission.total_score_pct ?? 0
+              )}%). Crie questões inéditas com novos valores e situações diferentes da Etapa 1 para evitar cola entre colegas.`,
+              teacherId: classRow?.teacher_id ?? null,
+            }),
         });
 
         const stage2Rows = mapGeneratedQuestionsToRows(

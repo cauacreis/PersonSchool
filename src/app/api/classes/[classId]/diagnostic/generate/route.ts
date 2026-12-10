@@ -1,8 +1,10 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { generateDiagnosticAssessmentAI } from "@/lib/ai/generators";
-import { jsonError, requireTeacherApi } from "@/lib/api/http";
+import { aiRouteErrorResponse, jsonError, requireTeacherApi } from "@/lib/api/http";
 import { persistGeneratedAssessment } from "@/lib/assessments/persistence";
+import { CREDIT_COSTS_TENTHS } from "@/lib/credits/costs";
+import { withCreditReservation } from "@/lib/credits/service";
 import type { TopicRecord } from "@/types/domain";
 
 export const maxDuration = 60;
@@ -54,12 +56,20 @@ export async function POST(
       );
     }
 
-    const generated = await generateDiagnosticAssessmentAI({
-      subject: classRecord.subject,
-      educationLevel: classRecord.education_level,
-      topics,
-      questionCount: parsed.data.questionCount,
+    const generated = await withCreditReservation({
       teacherId: auth.user.id,
+      emailConfirmed: Boolean(auth.user.email_confirmed_at),
+      actionType: "diagnostic",
+      costTenths: CREDIT_COSTS_TENTHS.diagnostic_or_assessment,
+      metadata: { classId },
+      run: () =>
+        generateDiagnosticAssessmentAI({
+          subject: classRecord.subject,
+          educationLevel: classRecord.education_level,
+          topics,
+          questionCount: parsed.data.questionCount,
+          teacherId: auth.user.id,
+        }),
     });
 
     const saved = await persistGeneratedAssessment({
@@ -83,10 +93,6 @@ export async function POST(
 
     return NextResponse.json(saved, { status: 201 });
   } catch (error) {
-    const message =
-      error instanceof Error
-        ? error.message
-        : "Não foi possível gerar o diagnóstico.";
-    return jsonError(message, 500);
+    return aiRouteErrorResponse(error, "Não foi possível gerar o diagnóstico.");
   }
 }

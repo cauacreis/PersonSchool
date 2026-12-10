@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { jsonError, requireTeacherApi } from "@/lib/api/http";
+import { aiRouteErrorResponse, jsonError, requireTeacherApi } from "@/lib/api/http";
 import { gradeSubmissionWithAI } from "@/lib/assessments/grading";
 import type {
   AssessmentQuestionRecord,
@@ -63,14 +63,15 @@ export async function POST(
       questions: (questions || []) as AssessmentQuestionRecord[],
       existingAnswers: (existingAnswers || []) as SubmissionAnswerRecord[],
       teacherId: auth.user.id,
+      emailConfirmed: Boolean(auth.user.email_confirmed_at),
+      throwOnCreditError: true,
     });
 
     return NextResponse.json(result);
   } catch (error) {
-    const message =
-      error instanceof Error
-        ? error.message
-        : "Não foi possível reprocessar a correção.";
-    return jsonError(message, 500);
+    return aiRouteErrorResponse(
+      error,
+      "Não foi possível reprocessar a correção."
+    );
   }
 }

@@ -5,6 +5,11 @@ import {
   gradeMultipleChoice,
 } from "@/lib/analytics/mastery";
 import { gradeOpenEndedAnswersAI } from "@/lib/ai/generators";
+import { calculateOpenEndedGradingCostTenths } from "@/lib/credits/costs";
+import {
+  InsufficientCreditsError,
+  withCreditReservation,
+} from "@/lib/credits/service";
 import { isMissingColumnError, omitKeys } from "@/lib/supabase/schema-compat";
 import type {
   AssessmentQuestionRecord,
@@ -69,6 +74,8 @@ export async function gradeSubmissionWithAI(params: {
   topics?: TopicRecord[];
   finalizeSubmission?: boolean;
   teacherId?: string | null;
+  emailConfirmed?: boolean;
+  throwOnCreditError?: boolean;
 }) {
   const answerByQuestionId = new Map(
     params.existingAnswers.map((a) => [a.question_id, a])
@@ -166,10 +173,23 @@ export async function gradeSubmissionWithAI(params: {
   let aiGradingError: string | null = null;
   if (openEndedToGrade.length > 0) {
     try {
-      const batch = await gradeOpenEndedAnswersAI({
-        subject: params.subject,
-        items: openEndedToGrade,
+      const batch = await withCreditReservation({
         teacherId: params.teacherId,
+        emailConfirmed: params.emailConfirmed ?? false,
+        actionType: "grade_open_ended",
+        costTenths: calculateOpenEndedGradingCostTenths(
+          openEndedToGrade.length
+        ),
+        metadata: {
+          submissionId: params.submissionId,
+          openEndedCount: openEndedToGrade.length,
+        },
+        run: () =>
+          gradeOpenEndedAnswersAI({
+            subject: params.subject,
+            items: openEndedToGrade,
+            teacherId: params.teacherId,
+          }),
       });
 
       const byId = new Map(batch.results.map((r) => [r.questionId, r]));
@@ -198,6 +218,9 @@ export async function gradeSubmissionWithAI(params: {
         }
       }
     } catch (error) {
+      if (params.throwOnCreditError && error instanceof InsufficientCreditsError) {
+        throw error;
+      }
       aiGradingError =
         error instanceof Error
           ? error.message

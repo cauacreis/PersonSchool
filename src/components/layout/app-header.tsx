@@ -1,9 +1,17 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { LogOut, Plus } from "lucide-react";
+import { formatCredits } from "@/lib/credits/costs";
 import { createClient } from "@/lib/supabase/client";
+
+interface WalletBadgeState {
+  enforcementEnabled: boolean;
+  unlimitedTestMode: boolean;
+  totalCreditsTenths: number;
+}
 
 export function BrandMark() {
   return (
@@ -46,6 +54,29 @@ export function AppHeader({
   showNewClass?: boolean;
 }) {
   const router = useRouter();
+  const [wallet, setWallet] = useState<WalletBadgeState | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/credits/wallet", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data || typeof data.unlimitedTestMode !== "boolean") {
+          return;
+        }
+        setWallet({
+          enforcementEnabled: Boolean(data.enforcementEnabled),
+          unlimitedTestMode: Boolean(data.unlimitedTestMode),
+          totalCreditsTenths: Number(data.totalCreditsTenths || 0),
+        });
+      })
+      .catch(() => {
+        // Indicador opcional não deve bloquear o cabeçalho
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   async function handleSignOut() {
     const supabase = createClient();
@@ -75,6 +106,26 @@ export function AppHeader({
         </div>
 
         <div className="flex items-center gap-3">
+          {wallet ? (
+            <span
+              title={
+                wallet.unlimitedTestMode
+                  ? "Fase de testes: uso liberado sem desconto de créditos"
+                  : "Créditos disponíveis"
+              }
+              className={`hidden sm:inline-flex h-8 items-center rounded-lg border px-2.5 font-mono-num text-xs font-medium ${
+                wallet.unlimitedTestMode
+                  ? "border-[var(--hairline)] bg-[var(--accent-soft)] text-[var(--accent)]"
+                  : wallet.totalCreditsTenths <= 20
+                    ? "border-[#E9BEBA] bg-[var(--mastery-critical-soft)] text-[var(--mastery-critical)]"
+                    : "border-[var(--hairline-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)]"
+              }`}
+            >
+              {wallet.unlimitedTestMode
+                ? "Uso livre"
+                : `${formatCredits(wallet.totalCreditsTenths)} créditos`}
+            </span>
+          ) : null}
           {teacherName ? (
             <span className="hidden md:inline text-sm text-[var(--ink-muted)]">
               {teacherName}

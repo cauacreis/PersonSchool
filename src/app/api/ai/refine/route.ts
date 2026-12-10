@@ -6,8 +6,10 @@ import {
   refineLessonAI,
   refineRoadmapAI,
 } from "@/lib/ai/generators";
-import { jsonError, requireTeacherApi } from "@/lib/api/http";
+import { aiRouteErrorResponse, jsonError, requireTeacherApi } from "@/lib/api/http";
 import { mapGeneratedQuestionsToRows } from "@/lib/assessments/persistence";
+import { CREDIT_COSTS_TENTHS } from "@/lib/credits/costs";
+import { withCreditReservation } from "@/lib/credits/service";
 import { replaceClassRoadmap } from "@/lib/roadmap/persistence";
 
 export const maxDuration = 60;
@@ -47,15 +49,23 @@ export async function POST(request: Request) {
         lessons: workspace.lessons.filter((l) => l.unit_id === u.id),
       }));
 
-      const refined = await refineRoadmapAI({
-        subject: workspace.classRecord.subject,
-        totalLessons: workspace.classRecord.total_lessons,
-        lessonDurationMin: workspace.classRecord.lesson_duration_min,
-        topics: workspace.topics,
-        mastery: workspace.mastery,
-        currentUnits,
-        instruction,
+      const refined = await withCreditReservation({
         teacherId: auth.user.id,
+        emailConfirmed: Boolean(auth.user.email_confirmed_at),
+        actionType: "refine_roadmap",
+        costTenths: CREDIT_COSTS_TENTHS.roadmap,
+        metadata: { classId },
+        run: () =>
+          refineRoadmapAI({
+            subject: workspace.classRecord.subject,
+            totalLessons: workspace.classRecord.total_lessons,
+            lessonDurationMin: workspace.classRecord.lesson_duration_min,
+            topics: workspace.topics,
+            mastery: workspace.mastery,
+            currentUnits,
+            instruction,
+            teacherId: auth.user.id,
+          }),
       });
 
       const saved = await replaceClassRoadmap({
@@ -88,14 +98,22 @@ export async function POST(request: Request) {
         return jsonError("Aula não encontrada.", 404);
       }
 
-      const refined = await refineLessonAI({
-        subject: workspace.classRecord.subject,
-        topics: workspace.topics,
-        mastery: workspace.mastery,
-        lesson,
-        currentPlan: lesson.plan_content,
-        instruction,
+      const refined = await withCreditReservation({
         teacherId: auth.user.id,
+        emailConfirmed: Boolean(auth.user.email_confirmed_at),
+        actionType: "refine_lesson",
+        costTenths: CREDIT_COSTS_TENTHS.lesson_package,
+        metadata: { classId, lessonId: lesson.id },
+        run: () =>
+          refineLessonAI({
+            subject: workspace.classRecord.subject,
+            topics: workspace.topics,
+            mastery: workspace.mastery,
+            lesson,
+            currentPlan: lesson.plan_content,
+            instruction,
+            teacherId: auth.user.id,
+          }),
       });
 
       const { data: updatedLesson, error } = await auth.supabase
@@ -154,14 +172,22 @@ export async function POST(request: Request) {
       (q) => q.assessment_id === assessment.id
     );
 
-    const refined = await refineAssessmentAI({
-      subject: workspace.classRecord.subject,
-      topics: workspace.topics,
-      mastery: workspace.mastery,
-      assessment,
-      questions: currentQuestions,
-      instruction,
+    const refined = await withCreditReservation({
       teacherId: auth.user.id,
+      emailConfirmed: Boolean(auth.user.email_confirmed_at),
+      actionType: "refine_assessment",
+      costTenths: CREDIT_COSTS_TENTHS.diagnostic_or_assessment,
+      metadata: { classId, assessmentId: assessment.id },
+      run: () =>
+        refineAssessmentAI({
+          subject: workspace.classRecord.subject,
+          topics: workspace.topics,
+          mastery: workspace.mastery,
+          assessment,
+          questions: currentQuestions,
+          instruction,
+          teacherId: auth.user.id,
+        }),
     });
 
     const { data: updatedAssessment, error: updateAssessmentErr } =
@@ -214,10 +240,9 @@ export async function POST(request: Request) {
       questions: updatedQuestions || [],
     });
   } catch (error) {
-    const message =
-      error instanceof Error
-        ? error.message
-        : "Não foi possível aplicar o refinamento com IA.";
-    return jsonError(message, 500);
+    return aiRouteErrorResponse(
+      error,
+      "Não foi possível aplicar o refinamento com IA."
+    );
   }
 }

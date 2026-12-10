@@ -2,8 +2,10 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { loadClassWorkspaceData } from "@/lib/analytics/load-class-data";
 import { generateTargetedAssessmentAI } from "@/lib/ai/generators";
-import { jsonError, requireTeacherApi } from "@/lib/api/http";
+import { aiRouteErrorResponse, jsonError, requireTeacherApi } from "@/lib/api/http";
 import { persistGeneratedAssessment } from "@/lib/assessments/persistence";
+import { CREDIT_COSTS_TENTHS } from "@/lib/credits/costs";
+import { withCreditReservation } from "@/lib/credits/service";
 
 export const maxDuration = 60;
 
@@ -78,18 +80,26 @@ export async function POST(
           .slice(-12)
       : undefined;
 
-    const generated = await generateTargetedAssessmentAI({
-      subject: workspace.classRecord.subject,
-      educationLevel: workspace.classRecord.education_level,
-      assessmentType: parsed.data.assessmentType,
-      titleHint: parsed.data.titleHint,
-      questionCount: parsed.data.questionCount,
-      topics: workspace.topics,
-      focusTopicIndexes: focusIndexes,
-      mastery: workspace.mastery,
-      lessonContext,
-      avoidPrompts,
+    const generated = await withCreditReservation({
       teacherId: auth.user.id,
+      emailConfirmed: Boolean(auth.user.email_confirmed_at),
+      actionType: "targeted_assessment",
+      costTenths: CREDIT_COSTS_TENTHS.diagnostic_or_assessment,
+      metadata: { classId, assessmentType: parsed.data.assessmentType },
+      run: () =>
+        generateTargetedAssessmentAI({
+          subject: workspace.classRecord.subject,
+          educationLevel: workspace.classRecord.education_level,
+          assessmentType: parsed.data.assessmentType,
+          titleHint: parsed.data.titleHint,
+          questionCount: parsed.data.questionCount,
+          topics: workspace.topics,
+          focusTopicIndexes: focusIndexes,
+          mastery: workspace.mastery,
+          lessonContext,
+          avoidPrompts,
+          teacherId: auth.user.id,
+        }),
     });
 
     const saved = await persistGeneratedAssessment({
@@ -110,10 +120,6 @@ export async function POST(
 
     return NextResponse.json(saved, { status: 201 });
   } catch (error) {
-    const message =
-      error instanceof Error
-        ? error.message
-        : "Não foi possível gerar a avaliação.";
-    return jsonError(message, 500);
+    return aiRouteErrorResponse(error, "Não foi possível gerar a avaliação.");
   }
 }

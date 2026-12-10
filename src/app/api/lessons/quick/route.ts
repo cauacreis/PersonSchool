@@ -1,7 +1,12 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { formatFriendlyAiError, generateQuickLessonAI } from "@/lib/ai/generators";
-import { jsonError, requireTeacherApi } from "@/lib/api/http";
+import { aiRouteErrorResponse, jsonError, requireTeacherApi } from "@/lib/api/http";
+import { CREDIT_COSTS_TENTHS } from "@/lib/credits/costs";
+import {
+  InsufficientCreditsError,
+  withCreditReservation,
+} from "@/lib/credits/service";
 import { isRateLimited } from "@/lib/security/rate-limit";
 import { sanitizePlainText } from "@/lib/security/sanitize";
 import { isMissingTableError } from "@/lib/supabase/schema-compat";
@@ -69,15 +74,22 @@ export async function POST(request: Request) {
       ? sanitizePlainText(input.commonMistakes, 2000)
       : null;
 
-    const result = await generateQuickLessonAI({
-      subject: cleanSubject,
-      educationLevel: cleanLevel,
-      topic: cleanTopic,
-      durationMin: input.durationMin,
-      commonMistakes: cleanMistakes,
-      includeExercises: input.includeExercises,
-      questionCount: input.questionCount,
+    const result = await withCreditReservation({
       teacherId: auth.user.id,
+      emailConfirmed: Boolean(auth.user.email_confirmed_at),
+      actionType: "quick_lesson",
+      costTenths: CREDIT_COSTS_TENTHS.quick_lesson,
+      run: () =>
+        generateQuickLessonAI({
+          subject: cleanSubject,
+          educationLevel: cleanLevel,
+          topic: cleanTopic,
+          durationMin: input.durationMin,
+          commonMistakes: cleanMistakes,
+          includeExercises: input.includeExercises,
+          questionCount: input.questionCount,
+          teacherId: auth.user.id,
+        }),
     });
 
     // Save automatically to history if 0003 migration is applied
@@ -118,6 +130,9 @@ export async function POST(request: Request) {
       ...result,
     });
   } catch (error) {
+    if (error instanceof InsufficientCreditsError) {
+      return aiRouteErrorResponse(error, error.message);
+    }
     return jsonError(formatFriendlyAiError(error), 500);
   }
 }

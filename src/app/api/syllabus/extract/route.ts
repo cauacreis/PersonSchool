@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { extractCurriculumTopicsAI } from "@/lib/ai/generators";
-import { jsonError, requireTeacherApi } from "@/lib/api/http";
+import { aiRouteErrorResponse, jsonError, requireTeacherApi } from "@/lib/api/http";
+import { CREDIT_COSTS_TENTHS } from "@/lib/credits/costs";
+import { withCreditReservation } from "@/lib/credits/service";
 import { extractSyllabusFromBuffer } from "@/lib/files/extract-syllabus";
 import { sanitizePlainText } from "@/lib/security/sanitize";
 
@@ -69,13 +71,20 @@ export async function POST(request: Request) {
         return jsonError("Informe o nome da disciplina.", 400);
       }
 
-      const aiResult = await extractCurriculumTopicsAI({
-        subject,
-        educationLevel,
-        bnccEnabled,
-        totalLessons,
-        syllabusText: extractedText,
+      const aiResult = await withCreditReservation({
         teacherId: auth.user.id,
+        emailConfirmed: Boolean(auth.user.email_confirmed_at),
+        actionType: "extract_topics",
+        costTenths: CREDIT_COSTS_TENTHS.extract_topics,
+        run: () =>
+          extractCurriculumTopicsAI({
+            subject,
+            educationLevel,
+            bnccEnabled,
+            totalLessons,
+            syllabusText: extractedText,
+            teacherId: auth.user.id,
+          }),
       });
 
       return NextResponse.json({
@@ -100,13 +109,20 @@ export async function POST(request: Request) {
       return NextResponse.json({ extractedText: cleanText, filename: null });
     }
 
-    const aiResult = await extractCurriculumTopicsAI({
-      subject: parsed.data.subject,
-      educationLevel: parsed.data.educationLevel,
-      bnccEnabled: parsed.data.bnccEnabled,
-      totalLessons: parsed.data.totalLessons,
-      syllabusText: cleanText,
+    const aiResult = await withCreditReservation({
       teacherId: auth.user.id,
+      emailConfirmed: Boolean(auth.user.email_confirmed_at),
+      actionType: "extract_topics",
+      costTenths: CREDIT_COSTS_TENTHS.extract_topics,
+      run: () =>
+        extractCurriculumTopicsAI({
+          subject: parsed.data.subject,
+          educationLevel: parsed.data.educationLevel,
+          bnccEnabled: parsed.data.bnccEnabled,
+          totalLessons: parsed.data.totalLessons,
+          syllabusText: cleanText,
+          teacherId: auth.user.id,
+        }),
     });
 
     return NextResponse.json({
@@ -116,10 +132,6 @@ export async function POST(request: Request) {
       topics: aiResult.topics,
     });
   } catch (error) {
-    const message =
-      error instanceof Error
-        ? error.message
-        : "Não foi possível processar a ementa.";
-    return jsonError(message, 500);
+    return aiRouteErrorResponse(error, "Não foi possível processar a ementa.");
   }
 }

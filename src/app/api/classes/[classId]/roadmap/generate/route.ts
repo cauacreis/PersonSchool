@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
 import { loadClassWorkspaceData } from "@/lib/analytics/load-class-data";
 import { generateSemesterRoadmapAI } from "@/lib/ai/generators";
-import { jsonError, requireTeacherApi } from "@/lib/api/http";
+import { aiRouteErrorResponse, jsonError, requireTeacherApi } from "@/lib/api/http";
+import { CREDIT_COSTS_TENTHS } from "@/lib/credits/costs";
+import { withCreditReservation } from "@/lib/credits/service";
 import { replaceClassRoadmap } from "@/lib/roadmap/persistence";
 
 export const maxDuration = 60;
@@ -28,16 +30,24 @@ export async function POST(
       );
     }
 
-    const generated = await generateSemesterRoadmapAI({
-      subject: workspace.classRecord.subject,
-      educationLevel: workspace.classRecord.education_level,
-      totalLessons: workspace.classRecord.total_lessons,
-      lessonDurationMin: workspace.classRecord.lesson_duration_min,
-      lessonsPerWeek: workspace.classRecord.lessons_per_week ?? 2,
-      consecutiveLessons: workspace.classRecord.consecutive_lessons ?? 1,
-      topics: workspace.topics,
-      mastery: workspace.mastery,
+    const generated = await withCreditReservation({
       teacherId: auth.user.id,
+      emailConfirmed: Boolean(auth.user.email_confirmed_at),
+      actionType: "roadmap",
+      costTenths: CREDIT_COSTS_TENTHS.roadmap,
+      metadata: { classId },
+      run: () =>
+        generateSemesterRoadmapAI({
+          subject: workspace.classRecord.subject,
+          educationLevel: workspace.classRecord.education_level,
+          totalLessons: workspace.classRecord.total_lessons,
+          lessonDurationMin: workspace.classRecord.lesson_duration_min,
+          lessonsPerWeek: workspace.classRecord.lessons_per_week ?? 2,
+          consecutiveLessons: workspace.classRecord.consecutive_lessons ?? 1,
+          topics: workspace.topics,
+          mastery: workspace.mastery,
+          teacherId: auth.user.id,
+        }),
     });
 
     const saved = await replaceClassRoadmap({
@@ -55,10 +65,9 @@ export async function POST(
       { status: 201 }
     );
   } catch (error) {
-    const message =
-      error instanceof Error
-        ? error.message
-        : "Não foi possível gerar o roadmap do semestre.";
-    return jsonError(message, 500);
+    return aiRouteErrorResponse(
+      error,
+      "Não foi possível gerar o roadmap do semestre."
+    );
   }
 }

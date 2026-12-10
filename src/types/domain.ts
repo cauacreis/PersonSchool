@@ -26,12 +26,19 @@ export type RefinementTargetType =
   | "lesson"
   | "assessment";
 
+export interface TimeBaseline {
+  lessonMin: number;
+  assessmentMin: number;
+  openEndedPer10Min: number;
+}
+
 export interface ProfileRecord {
   id: string;
   full_name: string | null;
   institution: string | null;
   default_education_level: string | null;
   docx_header_note?: string | null;
+  time_baseline?: TimeBaseline | null;
   accepted_terms_at: string | null;
   created_at: string;
   updated_at: string;

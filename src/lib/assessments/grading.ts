@@ -68,6 +68,7 @@ export async function gradeSubmissionWithAI(params: {
   existingAnswers: SubmissionAnswerRecord[];
   topics?: TopicRecord[];
   finalizeSubmission?: boolean;
+  teacherId?: string | null;
 }) {
   const answerByQuestionId = new Map(
     params.existingAnswers.map((a) => [a.question_id, a])
@@ -168,6 +169,7 @@ export async function gradeSubmissionWithAI(params: {
       const batch = await gradeOpenEndedAnswersAI({
         subject: params.subject,
         items: openEndedToGrade,
+        teacherId: params.teacherId,
       });
 
       const byId = new Map(batch.results.map((r) => [r.questionId, r]));

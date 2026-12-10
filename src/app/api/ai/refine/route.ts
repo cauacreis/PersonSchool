@@ -55,6 +55,7 @@ export async function POST(request: Request) {
         mastery: workspace.mastery,
         currentUnits,
         instruction,
+        teacherId: auth.user.id,
       });
 
       const saved = await replaceClassRoadmap({
@@ -94,6 +95,7 @@ export async function POST(request: Request) {
         lesson,
         currentPlan: lesson.plan_content,
         instruction,
+        teacherId: auth.user.id,
       });
 
       const { data: updatedLesson, error } = await auth.supabase
@@ -159,6 +161,7 @@ export async function POST(request: Request) {
       assessment,
       questions: currentQuestions,
       instruction,
+      teacherId: auth.user.id,
     });
 
     const { data: updatedAssessment, error: updateAssessmentErr } =

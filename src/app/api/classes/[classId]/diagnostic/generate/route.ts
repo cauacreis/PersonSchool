@@ -59,6 +59,7 @@ export async function POST(
       educationLevel: classRecord.education_level,
       topics,
       questionCount: parsed.data.questionCount,
+      teacherId: auth.user.id,
     });
 
     const saved = await persistGeneratedAssessment({

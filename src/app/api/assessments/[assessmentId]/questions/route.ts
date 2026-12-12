@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { jsonError, requireTeacherApi } from "@/lib/api/http";
+import { recalculateAssessmentSubmissions } from "@/lib/assessments/recalculate";
 import { isSafeImageUrl, normalizeSafeImageUrl } from "@/lib/security/images";
-import { isMissingColumnError } from "@/lib/supabase/schema-compat";
+import { isMissingColumnError, omitKeys } from "@/lib/supabase/schema-compat";
 
 const QuestionUpdateSchema = z.object({
   id: z.string().uuid().optional(),
@@ -39,6 +40,7 @@ const QuestionUpdateSchema = z.object({
     .nullable()
     .optional(),
   imageCaption: z.string().trim().max(240).nullable().optional(),
+  manualGrading: z.boolean().optional().default(false),
   points: z.number().min(0.5).max(100).default(1),
 });
 
@@ -104,6 +106,7 @@ export async function PUT(
         ...basePayload,
         image_url: normalizeSafeImageUrl(q.imageUrl),
         image_caption: q.imageCaption?.trim() || null,
+        manual_grading: Boolean(q.manualGrading),
       };
 
       if (q.id && existingIds.has(q.id)) {
@@ -118,7 +121,13 @@ export async function PUT(
         if (error && isMissingColumnError(error)) {
           const retry = await auth.supabase
             .from("assessment_questions")
-            .update(basePayload)
+            .update(
+              omitKeys(extendedPayload, [
+                "image_url",
+                "image_caption",
+                "manual_grading",
+              ])
+            )
             .eq("id", q.id)
             .eq("assessment_id", assessmentId)
             .select("*")
@@ -137,7 +146,13 @@ export async function PUT(
         if (error && isMissingColumnError(error)) {
           const retry = await auth.supabase
             .from("assessment_questions")
-            .insert(basePayload)
+            .insert(
+              omitKeys(extendedPayload, [
+                "image_url",
+                "image_caption",
+                "manual_grading",
+              ])
+            )
             .select("*")
             .single();
           data = retry.data;
@@ -157,7 +172,12 @@ export async function PUT(
         .in("id", toDelete);
     }
 
-    return NextResponse.json({ questions: saved });
+    const recalculation = await recalculateAssessmentSubmissions({
+      supabase: auth.supabase,
+      assessmentId,
+    });
+
+    return NextResponse.json({ questions: saved, recalculation });
   } catch {
     return jsonError("Erro ao salvar as questões.", 500);
   }

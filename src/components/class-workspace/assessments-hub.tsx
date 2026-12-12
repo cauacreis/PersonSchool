@@ -4,20 +4,29 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  ClipboardCheck,
   Copy,
   Download,
   Plus,
   Printer,
   QrCode,
+  RefreshCw,
   Save,
   Trash2,
   Undo2,
 } from "lucide-react";
-import { SelectablePill } from "@/components/ui/mastery-margin";
+import { MasteryBadge, SelectablePill } from "@/components/ui/mastery-margin";
 import { ModalDialog } from "@/components/ui/modal-dialog";
 import { QrCodeBox } from "@/components/ui/qr-code-box";
+import { ResponsiveTable } from "@/components/ui/responsive-table";
 import { FriendlyErrorAlert } from "@/components/ui/friendly-error-alert";
 import { QuestionEditorCard } from "@/components/assessments/question-editor-card";
+import { SubmissionReviewModal } from "@/components/assessments/submission-review-modal";
+import {
+  regradeSubmissionClient,
+  saveSubmissionAnswerGradeClient,
+} from "@/lib/assessments/grade-client";
+import { classifyMasteryBand } from "@/lib/analytics/mastery";
 import {
   createBlankQuestion,
   duplicateQuestionInList,
@@ -28,6 +37,7 @@ import { fetchAiWithRetry } from "@/lib/ai/fetch-with-retry";
 import {
   ASSESSMENT_TYPE_LABELS,
   downloadTextFile,
+  formatDateBR,
   formatPct,
 } from "@/lib/utils";
 import type {
@@ -39,6 +49,7 @@ import type {
   MasteryReport,
   RoadmapUnitRecord,
   StudentRecord,
+  SubmissionAnswerRecord,
   SubmissionRecord,
   TopicRecord,
 } from "@/types/domain";
@@ -50,7 +61,8 @@ interface AssessmentsHubProps {
   lessons: LessonRecord[];
   initialAssessments: AssessmentRecord[];
   initialQuestions: AssessmentQuestionRecord[];
-  submissions: SubmissionRecord[];
+  initialSubmissions: SubmissionRecord[];
+  initialAnswers: SubmissionAnswerRecord[];
   students: StudentRecord[];
   mastery: MasteryReport;
 }
@@ -94,13 +106,26 @@ export function AssessmentsHub({
   lessons,
   initialAssessments,
   initialQuestions,
-  submissions,
+  initialSubmissions,
+  initialAnswers,
   students,
   mastery,
 }: AssessmentsHubProps) {
   const router = useRouter();
   const [assessments, setAssessments] = useState(initialAssessments);
   const [questions, setQuestions] = useState(initialQuestions);
+  const [submissions, setSubmissions] = useState(initialSubmissions);
+  const [answers, setAnswers] = useState(initialAnswers);
+
+  // Submissions & manual grading state
+  const [submissionsAssessment, setSubmissionsAssessment] =
+    useState<AssessmentRecord | null>(null);
+  const [submissionsFilter, setSubmissionsFilter] = useState<
+    "all" | "pending"
+  >("all");
+  const [selectedSubmissionId, setSelectedSubmissionId] = useState<
+    string | null
+  >(null);
 
   // Generator state
   const [genOpen, setGenOpen] = useState(false);
@@ -257,7 +282,11 @@ export function AssessmentsHub({
 
   function openEditor(a: AssessmentRecord) {
     setEditAssessment(a);
-    setEditQuestions(questions.filter((q) => q.assessment_id === a.id));
+    setEditQuestions(
+      questions.filter(
+        (q) => q.assessment_id === a.id && !q.target_submission_id
+      )
+    );
     setEditUndoStack([]);
     setEditUndoNote(null);
     setRefineText("");
@@ -306,6 +335,7 @@ export function AssessmentsHub({
               rubric: q.rubric,
               imageUrl: q.image_url ?? null,
               imageCaption: q.image_caption ?? null,
+              manualGrading: Boolean(q.manual_grading),
               points: Number(q.points) || 1,
             })),
           }),
@@ -321,7 +351,18 @@ export function AssessmentsHub({
         ...(qBody.questions || []),
       ]);
       setEditAssessment(null);
-      setNoticeMsg("Avaliação atualizada.");
+      const recalc = qBody.recalculation;
+      if (recalc && recalc.recalculatedSubmissions > 0) {
+        setNoticeMsg(
+          `Avaliação atualizada e ${recalc.recalculatedSubmissions} entrega(s) recalculada(s).${
+            recalc.preservedManualOverrides > 0
+              ? ` ${recalc.preservedManualOverrides} nota(s) ajustada(s) manualmente foram mantidas.`
+              : ""
+          }`
+        );
+      } else {
+        setNoticeMsg("Avaliação atualizada.");
+      }
       router.refresh();
     } finally {
       setBusyMsg(null);
@@ -410,6 +451,94 @@ export function AssessmentsHub({
       setBusyMsg(null);
     }
   }
+
+  async function handleSaveOverride(params: {
+    submissionId: string;
+    questionId: string;
+    answerId: string | null;
+    teacherOverrideScore: number | null;
+    teacherOverrideNote: string | null;
+  }): Promise<boolean> {
+    setBusyMsg("Salvando nota ajustada...");
+    setErrorMsg(null);
+    try {
+      const result = await saveSubmissionAnswerGradeClient(params);
+      if (!result.ok || !result.answer) {
+        setErrorMsg(result.error || "Não foi possível salvar revisão.");
+        return false;
+      }
+
+      const savedAnswer = result.answer;
+      setAnswers((prev) => {
+        const exists = prev.some((a) => a.id === savedAnswer.id);
+        return exists
+          ? prev.map((a) => (a.id === savedAnswer.id ? savedAnswer : a))
+          : [...prev, savedAnswer];
+      });
+      setSubmissions((prev) =>
+        prev.map((s) =>
+          s.id === params.submissionId
+            ? {
+                ...s,
+                total_score_pct: result.totalScorePct ?? null,
+                status: result.status ?? "graded",
+              }
+            : s
+        )
+      );
+      setNoticeMsg("Nota atualizada e recalculada no Mapa de Lacunas.");
+      router.refresh();
+      return true;
+    } finally {
+      setBusyMsg(null);
+    }
+  }
+
+  async function handleRegrade(submissionId: string) {
+    setBusyMsg("Reprocessando correção das respostas automáticas...");
+    setErrorMsg(null);
+    try {
+      const result = await regradeSubmissionClient(submissionId);
+      if (!result.ok || !result.submission) {
+        setErrorMsg(result.error || "Erro ao reprocessar correção.");
+        return;
+      }
+      setSubmissions((prev) =>
+        prev.map((s) => (s.id === submissionId ? result.submission! : s))
+      );
+      const updatedList = result.answers || [];
+      setAnswers((prev) => {
+        const nextMap = new Map(prev.map((a) => [a.id, a]));
+        for (const updated of updatedList) {
+          nextMap.set(updated.id, updated);
+        }
+        return [...nextMap.values()];
+      });
+      setNoticeMsg("Correção atualizada.");
+      router.refresh();
+    } finally {
+      setBusyMsg(null);
+    }
+  }
+
+  const editAssessmentSubCount = editAssessment
+    ? submissions.filter((s) => s.assessment_id === editAssessment.id).length
+    : 0;
+
+  const activeAssessmentSubs = submissionsAssessment
+    ? submissions.filter((s) => {
+        if (s.assessment_id !== submissionsAssessment.id) return false;
+        if (submissionsFilter === "pending") return s.status !== "graded";
+        return true;
+      })
+    : [];
+
+  const selectedSubmission = selectedSubmissionId
+    ? submissions.find((s) => s.id === selectedSubmissionId) || null
+    : null;
+  const selectedSubmissionQuestions = selectedSubmission
+    ? questions.filter((q) => q.assessment_id === selectedSubmission.assessment_id)
+    : [];
 
   return (
     <div className="space-y-6">
@@ -536,6 +665,17 @@ export function AssessmentsHub({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSubmissionsFilter("all");
+                        setSubmissionsAssessment(a);
+                      }}
+                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-raised)]"
+                    >
+                      <ClipboardCheck className="h-3.5 w-3.5" strokeWidth={1.5} />
+                      <span>Entregas ({subList.length})</span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => openEditor(a)}
@@ -795,25 +935,31 @@ export function AssessmentsHub({
                 ) : null}
               </div>
             ) : null}
-            <form
-              onSubmit={handleRefineEdited}
-              className="flex flex-col gap-2 sm:flex-row"
-            >
-              <input
-                type="text"
-                value={refineText}
-                onChange={(e) => setRefineText(e.target.value)}
-                placeholder="Pedir ajuste via IA nesta avaliação..."
-                className="ps-input flex-1 text-sm"
-              />
-              <button
-                type="submit"
-                disabled={Boolean(busyMsg) || refineText.trim().length < 4}
-                className="h-10 shrink-0 rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--ink-primary)]"
+            {editAssessmentSubCount > 0 ? (
+              <div className="rounded-lg border border-[var(--hairline)] bg-[var(--bg-surface)] px-3 py-2 text-xs text-[var(--ink-secondary)]">
+                Esta avaliação já possui {editAssessmentSubCount} entrega(s). Ao editar o gabarito ou os pesos e salvar, as questões objetivas serão recalculadas automaticamente (ajustes manuais anteriores são mantidos).
+              </div>
+            ) : (
+              <form
+                onSubmit={handleRefineEdited}
+                className="flex flex-col gap-2 sm:flex-row"
               >
-                Refinar com IA
-              </button>
-            </form>
+                <input
+                  type="text"
+                  value={refineText}
+                  onChange={(e) => setRefineText(e.target.value)}
+                  placeholder="Pedir ajuste via IA nesta avaliação..."
+                  className="ps-input flex-1 text-sm"
+                />
+                <button
+                  type="submit"
+                  disabled={Boolean(busyMsg) || refineText.trim().length < 4}
+                  className="h-10 shrink-0 rounded-lg border border-[var(--hairline-strong)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--ink-primary)]"
+                >
+                  Refinar com IA
+                </button>
+              </form>
+            )}
 
             <div>
               <label className="block text-xs text-[var(--ink-muted)]">
@@ -1005,6 +1151,126 @@ export function AssessmentsHub({
           </button>
         </div>
       </ModalDialog>
+
+      {/* Assessment Submissions List Modal */}
+      <ModalDialog
+        open={Boolean(submissionsAssessment) && !selectedSubmission}
+        onClose={() => !busyMsg && setSubmissionsAssessment(null)}
+        title={
+          submissionsAssessment
+            ? `Entregas — ${submissionsAssessment.title}`
+            : "Entregas"
+        }
+        description="Abra qualquer entrega para corrigir apenas as questões que quiser manualmente ou reprocessar as dissertativas."
+        size="lg"
+      >
+        {submissionsAssessment ? (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <SelectablePill
+                selected={submissionsFilter === "all"}
+                label="Todas"
+                onClick={() => setSubmissionsFilter("all")}
+              />
+              <SelectablePill
+                selected={submissionsFilter === "pending"}
+                label="Pendentes de revisão"
+                onClick={() => setSubmissionsFilter("pending")}
+              />
+            </div>
+
+            {activeAssessmentSubs.length === 0 ? (
+              <p className="py-8 text-center text-sm text-[var(--ink-muted)]">
+                Nenhuma entrega encontrada neste filtro.
+              </p>
+            ) : (
+              <div className="max-h-[60vh] overflow-y-auto">
+                <ResponsiveTable
+                  caption="Entregas dos alunos"
+                  columns={["Aluno", "Status", "Nota", "Enviado em", "Ações"]}
+                >
+                  {activeAssessmentSubs.map((sub) => {
+                    const student = studentMap.get(sub.student_id);
+                    const scoreNum =
+                      sub.total_score_pct !== null
+                        ? Number(sub.total_score_pct)
+                        : null;
+                    const band =
+                      scoreNum === null
+                        ? "unmeasured"
+                        : classifyMasteryBand(scoreNum);
+
+                    return (
+                      <tr key={sub.id}>
+                        <th scope="row">
+                          <div>{student?.display_name || "Aluno"}</div>
+                          {student?.external_identifier ? (
+                            <div className="text-xs font-normal text-[var(--ink-muted)]">
+                              {student.external_identifier}
+                            </div>
+                          ) : null}
+                          {(sub.tab_switch_count ?? 0) > 0 ||
+                          (sub.paste_attempt_count ?? 0) > 0 ? (
+                            <div className="mt-0.5 text-[11px] font-normal text-[var(--mastery-developing)]">
+                              Alertas: {sub.tab_switch_count ?? 0} troca(s) ·{" "}
+                              {sub.paste_attempt_count ?? 0} colagem(ns)
+                            </div>
+                          ) : null}
+                        </th>
+                        <td>
+                          <MasteryBadge band={band} scorePct={scoreNum} />
+                        </td>
+                        <td className="font-mono-num">{formatPct(scoreNum)}</td>
+                        <td className="font-mono-num text-xs text-[var(--ink-muted)]">
+                          {formatDateBR(sub.submitted_at || sub.started_at)}
+                        </td>
+                        <td>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedSubmissionId(sub.id)}
+                              className="rounded-md border border-[var(--hairline-strong)] bg-[var(--bg-card)] px-2.5 py-1 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-raised)]"
+                            >
+                              Revisar e corrigir
+                            </button>
+                            {sub.status !== "graded" ? (
+                              <button
+                                type="button"
+                                disabled={Boolean(busyMsg)}
+                                onClick={() => void handleRegrade(sub.id)}
+                                className="inline-flex items-center gap-1 rounded-md border border-[var(--hairline)] px-2 py-1 text-xs text-[var(--accent)] hover:bg-[var(--accent-soft)]"
+                              >
+                                <RefreshCw className="h-3 w-3" strokeWidth={1.5} />
+                                <span>Corrigir com IA</span>
+                              </button>
+                            ) : null}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </ResponsiveTable>
+              </div>
+            )}
+          </div>
+        ) : null}
+      </ModalDialog>
+
+      <SubmissionReviewModal
+        submission={selectedSubmission}
+        student={
+          selectedSubmission
+            ? studentMap.get(selectedSubmission.student_id) || null
+            : null
+        }
+        questions={selectedSubmissionQuestions}
+        answers={answers}
+        topics={topics}
+        busy={Boolean(busyMsg)}
+        onClose={() => setSelectedSubmissionId(null)}
+        onSaveAnswerGrade={handleSaveOverride}
+        onRegrade={handleRegrade}
+      />
     </div>
   );
 }

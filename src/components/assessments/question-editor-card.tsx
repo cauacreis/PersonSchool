@@ -264,6 +264,26 @@ export function QuestionEditorCard({
           </label>
           <button
             type="button"
+            onClick={() => onUpdate({ manual_grading: !q.manual_grading })}
+            aria-pressed={Boolean(q.manual_grading)}
+            title={
+              q.manual_grading
+                ? "Esta questão ficará aguardando sua nota manual (sem nota automática da IA)"
+                : "Correção automática ativada. Clique se quiser corrigir apenas esta questão manualmente"
+            }
+            className={`inline-flex h-7 items-center gap-1 rounded border px-2 text-[11px] font-medium transition-colors ${
+              q.manual_grading
+                ? "border-[var(--mastery-developing)] bg-[var(--mastery-developing)] text-white"
+                : "border-[var(--hairline)] bg-[var(--bg-card)] text-[var(--ink-secondary)] hover:bg-[var(--bg-raised)]"
+            }`}
+          >
+            {q.manual_grading ? (
+              <Check className="h-3 w-3" strokeWidth={2} />
+            ) : null}
+            <span>{q.manual_grading ? "Manual" : "Auto"}</span>
+          </button>
+          <button
+            type="button"
             disabled={index === 0}
             onClick={() => onMove(-1)}
             title="Mover para cima"

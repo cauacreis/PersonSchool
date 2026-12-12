@@ -25,7 +25,8 @@ export default async function ClassAvaliacoesPage({
       lessons={workspace.lessons}
       initialAssessments={workspace.assessments}
       initialQuestions={workspace.questions}
-      submissions={workspace.submissions}
+      initialSubmissions={workspace.submissions}
+      initialAnswers={workspace.answers}
       students={workspace.students}
       mastery={workspace.mastery}
     />

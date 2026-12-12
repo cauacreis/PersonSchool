@@ -60,23 +60,21 @@ export function computeSubmissionScorePct(
   const answerMap = new Map(answers.map((a) => [a.question_id, a]));
 
   let earnedPoints = 0;
-  let totalPoints = 0;
-  let hasAnyGraded = false;
+  let gradedPoints = 0;
 
   for (const question of questions) {
     const pts = question.points > 0 ? question.points : 1;
-    totalPoints += pts;
     const ans = answerMap.get(question.id);
     if (!ans) continue;
     const score = resolveEffectiveAnswerScore(ans);
     if (score !== null) {
-      hasAnyGraded = true;
+      gradedPoints += pts;
       earnedPoints += pts * (score / 100);
     }
   }
 
-  if (!hasAnyGraded || totalPoints <= 0) return null;
-  return Math.round((earnedPoints / totalPoints) * 10000) / 100;
+  if (gradedPoints <= 0) return null;
+  return Math.round((earnedPoints / gradedPoints) * 10000) / 100;
 }
 
 function recommendEmphasis(

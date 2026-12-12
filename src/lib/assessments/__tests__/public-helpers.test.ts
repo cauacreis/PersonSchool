@@ -119,4 +119,64 @@ describe("public assessment helpers", () => {
     expect(attempt3.finalized).toBe(true);
     expect(attempt3.feedbackItems[0].correctOptionLabel).toBe("1");
   });
+
+  it("prefers teacher_override_score/note and indicates pending manual grading in student feedback", () => {
+    const manualQ: AssessmentQuestionRecord = {
+      ...questions[0],
+      id: "q2",
+      question_type: "open_ended",
+      options: null,
+      correct_option_index: null,
+      expected_answer: "Resposta esperada",
+      manual_grading: true,
+    };
+
+    const payload = buildStudentFeedbackPayload({
+      assessment: {
+        allow_student_feedback: true,
+        allow_retakes: false,
+        max_attempts: 1,
+      },
+      submission: {
+        id: "sub1",
+        assessment_id: "a1",
+        student_id: "st1",
+        session_token_hash: "hash",
+        status: "submitted",
+        total_score_pct: 90,
+        started_at: now,
+        submitted_at: now,
+        graded_at: null,
+      },
+      questions: [questions[0], manualQ],
+      answers: [
+        {
+          ...answers[0],
+          teacher_override_score: 90,
+          teacher_override_note: "Considerado correto pela revisão do professor",
+        },
+        {
+          id: "ans2",
+          submission_id: "sub1",
+          question_id: "q2",
+          selected_option_index: null,
+          written_answer: "Texto do aluno",
+          score_pct: null,
+          mastery_band: null,
+          ai_feedback: null,
+          detected_misconceptions: [],
+          teacher_override_score: null,
+          teacher_override_note: null,
+          updated_at: now,
+        },
+      ],
+    });
+
+    expect(payload.feedbackItems[0].scorePct).toBe(90);
+    expect(payload.feedbackItems[0].feedback).toContain(
+      "Considerado correto pela revisão do professor"
+    );
+    expect(payload.feedbackItems[1].scorePct).toBeNull();
+    expect(payload.feedbackItems[1].pendingManual).toBe(true);
+  });
 });

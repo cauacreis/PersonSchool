@@ -91,10 +91,25 @@ export function buildStudentFeedbackPayload(params: {
             ? q.options[q.correct_option_index].label
             : null;
 
+        const effectiveScore =
+          a?.teacher_override_score ?? a?.score_pct ?? null;
+        const pendingManual =
+          Boolean(q.manual_grading) && effectiveScore === null;
+        const teacherNote = a?.teacher_override_note?.trim() || null;
+        const displayFeedback = teacherNote
+          ? a?.ai_feedback
+            ? `${teacherNote} (${a.ai_feedback})`
+            : teacherNote
+          : a?.ai_feedback ??
+            (pendingManual
+              ? "Aguardando correção manual do professor."
+              : null);
+
         return {
           questionId: q.id,
-          scorePct: a?.score_pct ?? null,
-          feedback: a?.ai_feedback ?? null,
+          scorePct: effectiveScore,
+          pendingManual,
+          feedback: displayFeedback,
           improvementPoints: Array.isArray(a?.improvement_points)
             ? a.improvement_points
             : [],

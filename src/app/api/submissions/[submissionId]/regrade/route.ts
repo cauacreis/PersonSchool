@@ -9,13 +9,15 @@ import type {
 export const maxDuration = 60;
 
 export async function POST(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ submissionId: string }> }
 ) {
   const auth = await requireTeacherApi();
   if (!auth.ok) return auth.response;
 
   const { submissionId } = await context.params;
+  const body = await request.json().catch(() => ({}));
+  const includeManual = Boolean(body?.includeManual);
 
   try {
     const { data: submission } = await auth.supabase
@@ -63,6 +65,7 @@ export async function POST(
       questions: (questions || []) as AssessmentQuestionRecord[],
       existingAnswers: (existingAnswers || []) as SubmissionAnswerRecord[],
       teacherId: auth.user.id,
+      includeManualQuestions: includeManual,
     });
 
     return NextResponse.json(result);

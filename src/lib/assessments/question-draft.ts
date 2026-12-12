@@ -36,6 +36,7 @@ export function createBlankQuestion(params: {
     points: 1,
     image_url: null,
     image_caption: null,
+    manual_grading: false,
     created_at: new Date().toISOString(),
   };
 }

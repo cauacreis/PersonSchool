@@ -38,6 +38,7 @@ export function mapGeneratedQuestionsToRows(
       points: q.points,
       image_url: null,
       image_caption: q.suggestedImageQuery ? `Sugestão de imagem: ${q.suggestedImageQuery}` : null,
+      manual_grading: false,
       stage: options?.stage ?? 1,
       target_submission_id: options?.targetSubmissionId ?? null,
     };
@@ -134,7 +135,13 @@ export async function persistGeneratedAssessment(params: {
 
   if (qError && isMissingColumnError(qError)) {
     const compatRows = questionRows.map((r) =>
-      omitKeys(r, ["image_url", "image_caption", "stage", "target_submission_id"])
+      omitKeys(r, [
+        "image_url",
+        "image_caption",
+        "manual_grading",
+        "stage",
+        "target_submission_id",
+      ])
     );
     const retry = await params.supabase
       .from("assessment_questions")

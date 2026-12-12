@@ -1,14 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import {
-  classifyMasteryBand,
-  computeSubmissionScorePct,
-} from "@/lib/analytics/mastery";
+import { classifyMasteryBand } from "@/lib/analytics/mastery";
 import { jsonError, requireTeacherApi } from "@/lib/api/http";
-import type {
-  AssessmentQuestionRecord,
-  SubmissionAnswerRecord,
-} from "@/types/domain";
+import { refreshSubmissionSummary } from "@/lib/assessments/recalculate";
 
 const OverrideAnswerSchema = z.object({
   teacherOverrideScore: z.number().min(0).max(100).nullable(),
@@ -31,14 +25,15 @@ export async function PATCH(
       return jsonError("Nota ou observação inválida.", 400);
     }
 
-    const { data: submission } = await auth.supabase
-      .from("submissions")
-      .select("id, assessment_id")
-      .eq("id", submissionId)
-      .single();
+    const { data: existingAnswer } = await auth.supabase
+      .from("submission_answers")
+      .select("id, score_pct")
+      .eq("id", answerId)
+      .eq("submission_id", submissionId)
+      .maybeSingle();
 
-    if (!submission) {
-      return jsonError("Submissão não encontrada.", 404);
+    if (!existingAnswer) {
+      return jsonError("Resposta não encontrada.", 404);
     }
 
     const overrideScore =
@@ -46,18 +41,18 @@ export async function PATCH(
         ? Math.round(parsed.data.teacherOverrideScore * 100) / 100
         : null;
 
-    const patch: Record<string, unknown> = {
-      teacher_override_score: overrideScore,
-      teacher_override_note: parsed.data.teacherOverrideNote ?? null,
-    };
-
-    if (overrideScore !== null) {
-      patch.mastery_band = classifyMasteryBand(overrideScore);
-    }
+    const effectiveForBand = overrideScore ?? existingAnswer.score_pct ?? null;
 
     const { data: updatedAnswer, error: answerError } = await auth.supabase
       .from("submission_answers")
-      .update(patch)
+      .update({
+        teacher_override_score: overrideScore,
+        teacher_override_note: parsed.data.teacherOverrideNote ?? null,
+        mastery_band:
+          effectiveForBand !== null
+            ? classifyMasteryBand(Number(effectiveForBand))
+            : null,
+      })
       .eq("id", answerId)
       .eq("submission_id", submissionId)
       .select("*")
@@ -67,37 +62,15 @@ export async function PATCH(
       return jsonError("Resposta não encontrada.", 404);
     }
 
-    const [{ data: questions }, { data: answers }] = await Promise.all([
-      auth.supabase
-        .from("assessment_questions")
-        .select("id, points")
-        .eq("assessment_id", submission.assessment_id),
-      auth.supabase
-        .from("submission_answers")
-        .select("question_id, score_pct, teacher_override_score")
-        .eq("submission_id", submissionId),
-    ]);
-
-    const newTotal = computeSubmissionScorePct(
-      (questions || []) as Pick<AssessmentQuestionRecord, "id" | "points">[],
-      (answers || []) as Pick<
-        SubmissionAnswerRecord,
-        "question_id" | "score_pct" | "teacher_override_score"
-      >[]
-    );
-
-    await auth.supabase
-      .from("submissions")
-      .update({
-        total_score_pct: newTotal,
-        status: "graded",
-        graded_at: new Date().toISOString(),
-      })
-      .eq("id", submissionId);
+    const summary = await refreshSubmissionSummary({
+      supabase: auth.supabase,
+      submissionId,
+    });
 
     return NextResponse.json({
       answer: updatedAnswer,
-      totalScorePct: newTotal,
+      totalScorePct: summary?.totalScorePct ?? null,
+      status: summary?.status ?? "graded",
     });
   } catch {
     return jsonError("Erro ao salvar revisão do professor.", 500);

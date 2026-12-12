@@ -40,6 +40,7 @@ interface AnswerState {
 interface FeedbackItem {
   questionId: string;
   scorePct: number | null;
+  pendingManual?: boolean;
   feedback: string | null;
   improvementPoints?: string[];
   correctOptionIndex?: number | null;
@@ -1137,18 +1138,23 @@ export function StudentAssessmentRunner({
                   </div>
                 ) : null}
 
-                {assessment.allowStudentFeedback && finalScorePct !== null ? (
+                {assessment.allowStudentFeedback &&
+                (finalScorePct !== null || feedbackItems.length > 0) ? (
                   <div className="space-y-4">
                     <div className="rounded-xl border border-[var(--hairline)] bg-[var(--bg-surface)] p-4">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div>
                           <p className="text-xs text-[var(--ink-muted)]">
-                            {finalized
-                              ? "Desempenho final"
-                              : `Resultado parcial (Tentativa ${attemptNumber} de ${maxAttempts})`}
+                            {finalScorePct === null
+                              ? "Aguardando correção manual do professor"
+                              : finalized
+                                ? "Desempenho final"
+                                : `Resultado parcial (Tentativa ${attemptNumber} de ${maxAttempts})`}
                           </p>
                           <p className="mt-1 font-mono-num text-3xl font-medium text-[var(--accent)]">
-                            {formatPct(finalScorePct)}
+                            {finalScorePct !== null
+                              ? formatPct(finalScorePct)
+                              : "Em revisão"}
                           </p>
                         </div>
                         {!finalized ? (
@@ -1184,7 +1190,9 @@ export function StudentAssessmentRunner({
                                 <div className="flex justify-between font-medium text-[var(--ink-primary)]">
                                   <span>Questão {idx + 1}</span>
                                   <span className="font-mono-num">
-                                    {formatPct(fb.scorePct)}
+                                    {fb.pendingManual && fb.scorePct === null
+                                      ? "Aguardando revisão"
+                                      : formatPct(fb.scorePct)}
                                   </span>
                                 </div>
                                 {fb.feedback ? (

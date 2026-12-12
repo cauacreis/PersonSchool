@@ -19,6 +19,11 @@ import { ResponsiveTable } from "@/components/ui/responsive-table";
 import { MathText } from "@/components/ui/math-text";
 import { FriendlyErrorAlert } from "@/components/ui/friendly-error-alert";
 import { QuestionEditorCard } from "@/components/assessments/question-editor-card";
+import { SubmissionReviewModal } from "@/components/assessments/submission-review-modal";
+import {
+  regradeSubmissionClient,
+  saveSubmissionAnswerGradeClient,
+} from "@/lib/assessments/grade-client";
 import {
   createBlankQuestion,
   duplicateQuestionInList,
@@ -121,12 +126,8 @@ export function DiagnosticWorkspace({
   const [selectedSubmissionId, setSelectedSubmissionId] = useState<
     string | null
   >(null);
-  const [overrideDrafts, setOverrideDrafts] = useState<
-    Record<string, { score: string; note: string }>
-  >({});
 
   const studentById = new Map(students.map((s) => [s.id, s]));
-  const topicById = new Map(topics.map((t) => [t.id, t]));
 
   async function handleGenerateDiagnostic() {
     setErrorMsg(null);
@@ -234,6 +235,7 @@ export function DiagnosticWorkspace({
             rubric: q.rubric,
             imageUrl: q.image_url ?? null,
             imageCaption: q.image_caption ?? null,
+            manualGrading: Boolean(q.manual_grading),
             points: Number(q.points) || 1,
           })),
         }),
@@ -244,7 +246,18 @@ export function DiagnosticWorkspace({
         return;
       }
       setQuestions(qBody.questions || []);
-      setNoticeMsg("Alterações salvas com sucesso.");
+      const recalc = qBody.recalculation;
+      if (recalc && recalc.recalculatedSubmissions > 0) {
+        setNoticeMsg(
+          `Alterações salvas e ${recalc.recalculatedSubmissions} entrega(s) recalculada(s) no Mapa de Lacunas.${
+            recalc.preservedManualOverrides > 0
+              ? ` ${recalc.preservedManualOverrides} nota(s) ajustada(s) manualmente foram mantidas.`
+              : ""
+          }`
+        );
+      } else {
+        setNoticeMsg("Alterações salvas com sucesso.");
+      }
       router.refresh();
     } catch {
       setErrorMsg("Falha ao salvar diagnóstico.");
@@ -358,74 +371,68 @@ export function DiagnosticWorkspace({
     }
   }
 
-  async function handleSaveOverride(submissionId: string, answerId: string) {
-    const draft = overrideDrafts[answerId];
-    if (!draft) return;
-    const parsedScore =
-      draft.score.trim() === "" ? null : Number(draft.score);
-    if (
-      parsedScore !== null &&
-      (Number.isNaN(parsedScore) || parsedScore < 0 || parsedScore > 100)
-    ) {
-      setErrorMsg("Informe uma nota válida entre 0 e 100.");
-      return;
-    }
-
+  async function handleSaveOverride(params: {
+    submissionId: string;
+    questionId: string;
+    answerId: string | null;
+    teacherOverrideScore: number | null;
+    teacherOverrideNote: string | null;
+  }): Promise<boolean> {
     setBusyMsg("Salvando nota ajustada...");
+    setErrorMsg(null);
     try {
-      const res = await fetch(
-        `/api/submissions/${submissionId}/answers/${answerId}`,
-        {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            teacherOverrideScore: parsedScore,
-            teacherOverrideNote: draft.note.trim() || null,
-          }),
-        }
-      );
-      const body = await res.json();
-      if (!res.ok) {
-        setErrorMsg(body.error || "Não foi possível salvar revisão.");
-        return;
+      const result = await saveSubmissionAnswerGradeClient(params);
+      if (!result.ok || !result.answer) {
+        setErrorMsg(result.error || "Não foi possível salvar revisão.");
+        return false;
       }
 
-      setAnswers((prev) =>
-        prev.map((a) => (a.id === answerId ? body.answer : a))
-      );
+      const savedAnswer = result.answer;
+      setAnswers((prev) => {
+        const exists = prev.some((a) => a.id === savedAnswer.id);
+        return exists
+          ? prev.map((a) => (a.id === savedAnswer.id ? savedAnswer : a))
+          : [...prev, savedAnswer];
+      });
       setSubmissions((prev) =>
         prev.map((s) =>
-          s.id === submissionId
-            ? { ...s, total_score_pct: body.totalScorePct, status: "graded" }
+          s.id === params.submissionId
+            ? {
+                ...s,
+                total_score_pct: result.totalScorePct ?? null,
+                status: result.status ?? "graded",
+              }
             : s
         )
       );
       setNoticeMsg("Nota atualizada e recalculada no Mapa de Lacunas.");
       router.refresh();
+      return true;
     } finally {
       setBusyMsg(null);
     }
   }
 
   async function handleRegrade(submissionId: string) {
-    setBusyMsg("Reprocessando correção das respostas dissertativas...");
+    setBusyMsg("Reprocessando correção das respostas automáticas...");
     setErrorMsg(null);
     try {
-      const res = await fetch(`/api/submissions/${submissionId}/regrade`, {
-        method: "POST",
-      });
-      const body = await res.json();
-      if (!res.ok) {
-        setErrorMsg(body.error || "Erro ao reprocessar correção.");
+      const result = await regradeSubmissionClient(submissionId);
+      if (!result.ok || !result.submission) {
+        setErrorMsg(result.error || "Erro ao reprocessar correção.");
         return;
       }
       setSubmissions((prev) =>
-        prev.map((s) => (s.id === submissionId ? body.submission : s))
+        prev.map((s) => (s.id === submissionId ? result.submission! : s))
       );
-      const updatedMap = new Map(
-        (body.answers as SubmissionAnswerRecord[]).map((a) => [a.id, a])
-      );
-      setAnswers((prev) => prev.map((a) => updatedMap.get(a.id) ?? a));
+      const updatedList = result.answers || [];
+      setAnswers((prev) => {
+        const nextMap = new Map(prev.map((a) => [a.id, a]));
+        for (const updated of updatedList) {
+          nextMap.set(updated.id, updated);
+        }
+        return [...nextMap.values()];
+      });
       setNoticeMsg("Correção atualizada.");
       router.refresh();
     } finally {
@@ -503,9 +510,6 @@ export function DiagnosticWorkspace({
   const selectedSubmission = selectedSubmissionId
     ? submissions.find((s) => s.id === selectedSubmissionId) || null
     : null;
-  const selectedSubmissionAnswers = selectedSubmission
-    ? answers.filter((a) => a.submission_id === selectedSubmission.id)
-    : [];
 
   return (
     <div className="space-y-6">
@@ -604,7 +608,7 @@ export function DiagnosticWorkspace({
       {/* AI Refine Box */}
       {submissions.length > 0 ? (
         <div className="rounded-xl border border-[var(--hairline)] bg-[var(--bg-card)] px-4 py-3 text-xs text-[var(--ink-secondary)]">
-          Este diagnóstico já possui respostas de alunos registradas. Para preservar o histórico e o Mapa de Lacunas, utilize o editor manual abaixo ou crie uma nova avaliação na aba Avaliações.
+          Este diagnóstico já possui {submissions.length} entrega(s) registrada(s). Ao editar o gabarito ou os pesos abaixo e salvar, as questões objetivas e o Mapa de Lacunas são recalculados automaticamente (ajustes manuais anteriores são mantidos).
         </div>
       ) : (
         <form
@@ -897,31 +901,10 @@ export function DiagnosticWorkspace({
                         <div className="flex flex-wrap items-center gap-2">
                           <button
                             type="button"
-                            onClick={() => {
-                              const drafts: Record<
-                                string,
-                                { score: string; note: string }
-                              > = {};
-                              answers
-                                .filter((a) => a.submission_id === sub.id)
-                                .forEach((a) => {
-                                  const effective =
-                                    a.teacher_override_score ?? a.score_pct;
-                                  drafts[a.id] = {
-                                    score:
-                                      effective !== null &&
-                                      effective !== undefined
-                                        ? String(effective)
-                                        : "",
-                                    note: a.teacher_override_note || "",
-                                  };
-                                });
-                              setOverrideDrafts(drafts);
-                              setSelectedSubmissionId(sub.id);
-                            }}
+                            onClick={() => setSelectedSubmissionId(sub.id)}
                             className="rounded-md border border-[var(--hairline-strong)] bg-[var(--bg-card)] px-2.5 py-1 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-raised)]"
                           >
-                            Ver e ajustar notas
+                            Ver e corrigir
                           </button>
                           {sub.status !== "graded" ? (
                             <button
@@ -944,129 +927,21 @@ export function DiagnosticWorkspace({
         ) : null}
       </div>
 
-      {/* Submission detail & manual override modal */}
-      <ModalDialog
-        open={Boolean(selectedSubmission)}
-        onClose={() => setSelectedSubmissionId(null)}
-        title={
+      <SubmissionReviewModal
+        submission={selectedSubmission}
+        student={
           selectedSubmission
-            ? `Respostas de ${
-                studentById.get(selectedSubmission.student_id)?.display_name ||
-                "Aluno"
-              }`
-            : "Respostas"
+            ? studentById.get(selectedSubmission.student_id) || null
+            : null
         }
-        description="Revise a correção automática e ajuste manualmente qualquer nota quando necessário."
-        size="lg"
-      >
-        {selectedSubmission ? (
-          <div className="max-h-[70vh] space-y-4 overflow-y-auto pr-1">
-            {questions.map((q, idx) => {
-              const ans = selectedSubmissionAnswers.find(
-                (a) => a.question_id === q.id
-              );
-              const draft = ans ? overrideDrafts[ans.id] : undefined;
-              const topic = q.topic_id ? topicById.get(q.topic_id) : null;
-
-              return (
-                <div
-                  key={q.id}
-                  className="rounded-xl border border-[var(--hairline)] bg-[var(--bg-surface)] p-4"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--ink-muted)]">
-                    <span>
-                      Questão {idx + 1}
-                      {topic ? ` · ${topic.title}` : ""}
-                    </span>
-                    <span className="font-mono-num">
-                      Nota atual:{" "}
-                      {formatPct(
-                        ans
-                          ? (ans.teacher_override_score ?? ans.score_pct)
-                          : null
-                      )}
-                    </span>
-                  </div>
-                  <p className="mt-1.5 text-sm font-medium text-[var(--ink-primary)]">
-                    <MathText text={q.prompt} />
-                  </p>
-
-                  {q.question_type === "multiple_choice" ? (
-                    <p className="mt-2 text-sm text-[var(--ink-secondary)]">
-                      Marcação:{" "}
-                      {ans?.selected_option_index !== null &&
-                      ans?.selected_option_index !== undefined &&
-                      Array.isArray(q.options)
-                        ? `${String.fromCharCode(65 + ans.selected_option_index)}) ${
-                            q.options[ans.selected_option_index]?.label || ""
-                          }`
-                        : "Não respondida"}
-                    </p>
-                  ) : (
-                    <div className="mt-2 rounded-lg bg-[var(--bg-page)] p-3 text-sm text-[var(--ink-primary)]">
-                      {ans?.written_answer || "(Em branco)"}
-                    </div>
-                  )}
-
-                  {ans?.ai_feedback ? (
-                    <p className="mt-2 text-xs text-[var(--ink-secondary)]">
-                      Feedback: {ans.ai_feedback}
-                    </p>
-                  ) : null}
-
-                  {ans && draft ? (
-                    <div className="mt-3 flex flex-wrap items-end gap-2 border-t border-[var(--hairline)] pt-3">
-                      <div>
-                        <label className="block text-[11px] text-[var(--ink-muted)]">
-                          Sobrescrever nota (0-100)
-                        </label>
-                        <input
-                          type="number"
-                          min={0}
-                          max={100}
-                          value={draft.score}
-                          onChange={(e) =>
-                            setOverrideDrafts((prev) => ({
-                              ...prev,
-                              [ans.id]: { ...draft, score: e.target.value },
-                            }))
-                          }
-                          className="ps-input mt-0.5 w-28 py-1 font-mono-num text-xs"
-                        />
-                      </div>
-                      <div className="flex-1 min-w-[180px]">
-                        <label className="block text-[11px] text-[var(--ink-muted)]">
-                          Observação do professor
-                        </label>
-                        <input
-                          type="text"
-                          value={draft.note}
-                          onChange={(e) =>
-                            setOverrideDrafts((prev) => ({
-                              ...prev,
-                              [ans.id]: { ...draft, note: e.target.value },
-                            }))
-                          }
-                          className="ps-input mt-0.5 py-1 text-xs"
-                        />
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleSaveOverride(selectedSubmission.id, ans.id)
-                        }
-                        className="inline-flex h-8 items-center rounded-lg bg-[var(--accent)] px-3 text-xs font-medium text-white hover:bg-[var(--accent-hover)]"
-                      >
-                        Aplicar nota
-                      </button>
-                    </div>
-                  ) : null}
-                </div>
-              );
-            })}
-          </div>
-        ) : null}
-      </ModalDialog>
+        questions={questions}
+        answers={answers}
+        topics={topics}
+        busy={Boolean(busyMsg)}
+        onClose={() => setSelectedSubmissionId(null)}
+        onSaveAnswerGrade={handleSaveOverride}
+        onRegrade={handleRegrade}
+      />
 
       {/* Delete Diagnostic Modal */}
       <ModalDialog

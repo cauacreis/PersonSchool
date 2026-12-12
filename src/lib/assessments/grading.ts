@@ -25,7 +25,8 @@ export function buildStudentImprovementSummary(params: {
 
   for (const q of params.questions) {
     const ans = answerByQ.get(q.id);
-    const score = ans?.teacher_override_score ?? ans?.score_pct ?? 0;
+    const score = ans?.teacher_override_score ?? ans?.score_pct ?? null;
+    if (score === null) continue;
     if (score < 75) {
       if (q.topic_id && topicMap.has(q.topic_id)) {
         weakTopics.add(topicMap.get(q.topic_id)!);
@@ -60,6 +61,72 @@ export function buildStudentImprovementSummary(params: {
   return parts.join(" ");
 }
 
+export interface AnswerUpsertPayload {
+  submission_id: string;
+  question_id: string;
+  selected_option_index: number | null;
+  written_answer: string | null;
+  score_pct: number | null;
+  mastery_band: "critical" | "developing" | "proficient" | null;
+  ai_feedback: string | null;
+  detected_misconceptions: string[];
+  improvement_points: string[];
+}
+
+export function buildMultipleChoiceGradingUpdate(params: {
+  submissionId: string;
+  question: AssessmentQuestionRecord;
+  existing?: Pick<
+    SubmissionAnswerRecord,
+    | "selected_option_index"
+    | "written_answer"
+    | "teacher_override_score"
+  > | null;
+}): AnswerUpsertPayload {
+  const selected = params.existing?.selected_option_index ?? null;
+  const graded = gradeMultipleChoice(
+    selected,
+    params.question.correct_option_index
+  );
+  const selectedOpt =
+    selected !== null && Array.isArray(params.question.options)
+      ? params.question.options[selected]
+      : null;
+  const misconceptions =
+    graded.scorePct < 100 && selectedOpt?.distractorRationale
+      ? [selectedOpt.distractorRationale]
+      : [];
+  const improvementPoints =
+    graded.scorePct === 100
+      ? []
+      : [
+          selectedOpt?.distractorRationale
+            ? `Atenção ao erro nesta alternativa: ${selectedOpt.distractorRationale}.`
+            : "Releia o enunciado com calma e confira passo a passo a resolução antes de marcar.",
+        ];
+  const hasOverride =
+    typeof params.existing?.teacher_override_score === "number" &&
+    !Number.isNaN(params.existing.teacher_override_score);
+
+  return {
+    submission_id: params.submissionId,
+    question_id: params.question.id,
+    selected_option_index: selected,
+    written_answer: params.existing?.written_answer ?? null,
+    score_pct: graded.scorePct,
+    mastery_band: hasOverride
+      ? classifyMasteryBand(params.existing!.teacher_override_score!)
+      : graded.masteryBand,
+    ai_feedback:
+      graded.scorePct === 100
+        ? "Alternativa correta selecionada."
+        : selectedOpt?.distractorRationale ||
+          "Alternativa incorreta selecionada.",
+    detected_misconceptions: misconceptions,
+    improvement_points: improvementPoints,
+  };
+}
+
 export async function gradeSubmissionWithAI(params: {
   supabase: SupabaseClient;
   submissionId: string;
@@ -69,22 +136,13 @@ export async function gradeSubmissionWithAI(params: {
   topics?: TopicRecord[];
   finalizeSubmission?: boolean;
   teacherId?: string | null;
+  includeManualQuestions?: boolean;
 }) {
   const answerByQuestionId = new Map(
     params.existingAnswers.map((a) => [a.question_id, a])
   );
 
-  const updates: {
-    submission_id: string;
-    question_id: string;
-    selected_option_index: number | null;
-    written_answer: string | null;
-    score_pct: number;
-    mastery_band: "critical" | "developing" | "proficient";
-    ai_feedback: string | null;
-    detected_misconceptions: string[];
-    improvement_points: string[];
-  }[] = [];
+  const updates: AnswerUpsertPayload[] = [];
 
   const openEndedToGrade: {
     questionId: string;
@@ -96,45 +154,46 @@ export async function gradeSubmissionWithAI(params: {
 
   for (const question of params.questions) {
     const existing = answerByQuestionId.get(question.id);
+    const hasOverride =
+      typeof existing?.teacher_override_score === "number" &&
+      !Number.isNaN(existing.teacher_override_score);
 
-    if (question.question_type === "multiple_choice") {
-      const selected = existing?.selected_option_index ?? null;
-      const graded = gradeMultipleChoice(
-        selected,
-        question.correct_option_index
-      );
-      const selectedOpt =
-        selected !== null && Array.isArray(question.options)
-          ? question.options[selected]
-          : null;
-      const misconceptions =
-        graded.scorePct < 100 && selectedOpt?.distractorRationale
-          ? [selectedOpt.distractorRationale]
-          : [];
-      const improvementPoints =
-        graded.scorePct === 100
-          ? []
-          : [
-              selectedOpt?.distractorRationale
-                ? `Atenção ao erro nesta alternativa: ${selectedOpt.distractorRationale}.`
-                : "Releia o enunciado com calma e confira passo a passo a resolução antes de marcar.",
-            ];
-
+    if (question.manual_grading && !params.includeManualQuestions) {
       updates.push({
         submission_id: params.submissionId,
         question_id: question.id,
-        selected_option_index: selected,
-        written_answer: existing?.written_answer ?? null,
-        score_pct: graded.scorePct,
-        mastery_band: graded.masteryBand,
+        selected_option_index:
+          question.question_type === "multiple_choice"
+            ? existing?.selected_option_index ?? null
+            : null,
+        written_answer:
+          question.question_type === "open_ended"
+            ? existing?.written_answer ?? null
+            : existing?.written_answer ?? null,
+        score_pct: existing?.score_pct ?? null,
+        mastery_band: hasOverride
+          ? classifyMasteryBand(existing!.teacher_override_score!)
+          : (existing?.mastery_band ?? null),
         ai_feedback:
-          graded.scorePct === 100
-            ? "Alternativa correta selecionada."
-            : selectedOpt?.distractorRationale ||
-              "Alternativa incorreta selecionada.",
-        detected_misconceptions: misconceptions,
-        improvement_points: improvementPoints,
+          existing?.ai_feedback || "Aguardando correção manual do professor.",
+        detected_misconceptions: Array.isArray(existing?.detected_misconceptions)
+          ? existing.detected_misconceptions
+          : [],
+        improvement_points: Array.isArray(existing?.improvement_points)
+          ? existing.improvement_points
+          : [],
       });
+      continue;
+    }
+
+    if (question.question_type === "multiple_choice") {
+      updates.push(
+        buildMultipleChoiceGradingUpdate({
+          submissionId: params.submissionId,
+          question,
+          existing,
+        })
+      );
     } else {
       const written = existing?.written_answer?.trim() || "";
       if (!written) {
@@ -144,7 +203,9 @@ export async function gradeSubmissionWithAI(params: {
           selected_option_index: null,
           written_answer: existing?.written_answer ?? null,
           score_pct: 0,
-          mastery_band: "critical",
+          mastery_band: hasOverride
+            ? classifyMasteryBand(existing!.teacher_override_score!)
+            : "critical",
           ai_feedback: "Questão deixada em branco.",
           detected_misconceptions: ["Não respondeu à questão dissertativa"],
           improvement_points: [
@@ -178,13 +239,18 @@ export async function gradeSubmissionWithAI(params: {
         const existing = answerByQuestionId.get(item.questionId);
         if (res) {
           const score = Math.round(Math.max(0, Math.min(100, res.scorePct)));
+          const hasOverride =
+            typeof existing?.teacher_override_score === "number" &&
+            !Number.isNaN(existing.teacher_override_score);
           updates.push({
             submission_id: params.submissionId,
             question_id: item.questionId,
             selected_option_index: null,
             written_answer: existing?.written_answer ?? item.studentAnswer,
             score_pct: score,
-            mastery_band: classifyMasteryBand(score),
+            mastery_band: hasOverride
+              ? classifyMasteryBand(existing!.teacher_override_score!)
+              : classifyMasteryBand(score),
             ai_feedback: res.feedback,
             detected_misconceptions: res.detectedMisconceptions,
             improvement_points:
@@ -213,7 +279,9 @@ export async function gradeSubmissionWithAI(params: {
     if (upsertError) {
       if (isMissingColumnError(upsertError)) {
         const compatUpdates = updates.map((u) =>
-          omitKeys(u, ["improvement_points"])
+          omitKeys(u as unknown as Record<string, unknown>, [
+            "improvement_points",
+          ])
         );
         const { error: retryErr } = await params.supabase
           .from("submission_answers")

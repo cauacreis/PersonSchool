@@ -234,6 +234,7 @@ export interface AssessmentQuestionRecord {
   points: number;
   image_url?: string | null;
   image_caption?: string | null;
+  manual_grading?: boolean;
   stage?: 1 | 2;
   target_submission_id?: string | null;
   created_at: string;
